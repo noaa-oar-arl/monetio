@@ -98,3 +98,26 @@ def test_solrad_eager_lazy_consistency(tmp_path):
     xr.testing.assert_allclose(ds_eager, ds_lazy.compute())
     assert float(ds_eager.ghi.values[0, 0]) == 20.0
     assert "Read SOLRAD dataset" in ds_eager.attrs["history"]
+
+
+def test_read_solrad_real_archive_spacing(tmp_path):
+    """Real GML .dat rows are whitespace-separated, not phantom-padded fwf.
+
+    Regression: fixed-width colspecs with a +1 separator per column shifted
+    every field, truncating year to 3 digits and yielding NaT timestamps
+    (empty 2-D expansion). Verified against msn26121.dat layout.
+    """
+    header = "Madison\n43.0725 -89.41133  271 m version 1\n"
+    # Actual archive spacing: right-aligned numbers, single-space separated.
+    row = " 2026 121  5  1  0  0  0.000  80.55    60.9 0    -0.3 0     6.4 0     0.0 0     0.0 0   100.1 0   100.2 0   100.3 0   0.1   0.1   0.1   0.0   0.1   0.1   0.1\n"
+    fn = tmp_path / "msn26121.dat"
+    fn.write_text(header + row)
+    df = read_solrad(str(fn))
+    assert len(df) == 1
+    assert df["year"].iloc[0] == 2026
+    assert df["month"].iloc[0] == 5
+    assert df["day"].iloc[0] == 1
+    assert pd.notna(df["time"].iloc[0])
+    assert str(df["time"].iloc[0]).startswith("2026-05-01")
+    ds = SOLRADReader().open_dataset(files=str(fn), as_xarray=True)
+    assert ds.sizes["time"] == 1

@@ -59,6 +59,13 @@ def get_colspecs(widths: list[int]) -> list[tuple]:
     """
     Generate colspecs for pd.read_fwf from widths.
 
+    SOLRAD fields are whitespace-separated and right-aligned within their
+    nominal widths; the separating space belongs to the *next* field's
+    padding, so column spans are contiguous (no extra +1 per column).
+    Adding a phantom separator shifted every field by one character per
+    column, corrupting the date fields (year truncated to 3 digits) and
+    producing NaT timestamps.
+
     Parameters
     ----------
     widths : List[int]
@@ -73,7 +80,7 @@ def get_colspecs(widths: list[int]) -> list[tuple]:
     start = 0
     for w in widths:
         colspecs.append((start, start + w))
-        start += w + 1
+        start += w
     return colspecs
 
 
@@ -108,10 +115,8 @@ def read_solrad(filename: str, **kwargs: dict) -> pd.DataFrame:
     """
     if "msn" in filename.lower():
         names = MADISON_HEADERS
-        colspecs = MADISON_COLSPECS
     else:
         names = HEADERS
-        colspecs = COLSPECS
 
     # Use FileUtility to handle remote files
     fs = FileUtility.get_fs(filename)
@@ -143,14 +148,23 @@ def read_solrad(filename: str, **kwargs: dict) -> pd.DataFrame:
 
         data_content = f.read()
 
-    df = pd.read_fwf(
+    # SOLRAD .dat rows are whitespace-separated (right-aligned numbers);
+    # fixed-width colspecs are fragile against field-width drift across
+    # years/sites. Split on whitespace like the SURFRAD reader does, and
+    # map positionally to the site-appropriate header list.
+    df = pd.read_csv(
         io.StringIO(data_content),
-        colspecs=colspecs,
+        sep=r"\s+",
         header=None,
-        names=names,
         na_values=-9999.9,
         **kwargs,
     )
+    if df.shape[1] == len(names):
+        df.columns = names
+    else:
+        # Tolerate trailing-column drift: name the known prefix, keep the rest.
+        n = min(df.shape[1], len(names))
+        df.columns = list(names[:n]) + [f"extra_{i}" for i in range(df.shape[1] - n)]
 
     if df.empty:
         return df
