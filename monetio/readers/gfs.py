@@ -63,6 +63,53 @@ class GEFSReader(NCEPPDSReader):
     Reader for GEFS (Global Ensemble Forecast System) on AWS or NOMADS.
     """
 
+    #: GEFS publishes its pressure/GRIB products in one directory per product
+    #: letter and resolution. The mapping is a property of the archive layout,
+    #: not of the resolution alone, so it is spelled out explicitly.
+    PRODUCT_DIRECTORIES = {
+        "pgrb2a": {"0p50": "pgrb2ap5", "0p25": "pgrb2ap25"},
+        "pgrb2b": {"0p50": "pgrb2bp5", "0p25": "pgrb2bp25"},
+        "pgrb2s": {"0p25": "pgrb2sp25", "0p50": "pgrb2sp50"},
+    }
+
+    #: GEFS-Aerosol (chem) products, keyed by the ``product`` argument.
+    CHEM_PRODUCTS = ("aerosol", "chem", "a2d_0p25")
+
+    @classmethod
+    def product_directory(cls, product: str) -> str:
+        """Return the archive directory holding *product*.
+
+        Parameters
+        ----------
+        product
+            A product string such as ``gec00.t12z.pgrb2s.0p25`` (the
+            ``tHHz`` placeholder is also accepted).
+
+        Raises
+        ------
+        ValueError
+            If the product letter or resolution is not a known GEFS layout.
+        """
+        normalized = product.replace("tHHz", "t00z")
+        # Compare whole dot-separated tokens: a substring test would let
+        # "0p25" match inside longer strings and would miss the trailing
+        # resolution (e.g. "...pgrb2a.0p50" has no trailing dot).
+        tokens = normalized.split(".")
+        for letter, by_resolution in cls.PRODUCT_DIRECTORIES.items():
+            if letter not in tokens:
+                continue
+            for resolution, directory in by_resolution.items():
+                if resolution in tokens:
+                    return directory
+            raise ValueError(
+                f"GEFS product {product!r} uses {letter} with an unsupported resolution; "
+                f"expected one of {sorted(by_resolution)}"
+            )
+        raise ValueError(
+            f"Could not determine the GEFS archive directory for product {product!r}; "
+            f"expected a product name containing one of {sorted(cls.PRODUCT_DIRECTORIES)}"
+        )
+
     def build_urls(
         self,
         dates: pd.DatetimeIndex | list[datetime.datetime] | datetime.datetime | str,
@@ -95,20 +142,26 @@ class GEFSReader(NCEPPDSReader):
                 lt_str = f"{lt:03d}"
                 # The product string might have 'tHHz' as a placeholder
                 prod = product.replace("tHHz", f"t{h_str}z")
-                if source.lower() == "aws":
-                    bucket = "noaa-gefs-pds"
-                    # s3://noaa-gefs-pds/gefs.20250324/00/atmos/pgrb2ap5/geavg.t00z.pgrb2a.0p50.f000
-                    res_dir = "pgrb2ap5" if "0p50" in prod else "pgrb2bp5"
-                    if product in ("aerosol", "chem", "a2d_0p25"):
+                if str(product).lower() in self.CHEM_PRODUCTS:
+                    # GEFS-Aerosol lives in its own chem tree.
+                    if source.lower() == "aws":
                         url = (
-                            f"s3://{bucket}/gefs.{d_str}/{h_str}/chem/pgrb2ap25/"
+                            f"s3://noaa-gefs-pds/gefs.{d_str}/{h_str}/chem/pgrb2ap25/"
                             f"gefs.chem.t{h_str}z.a2d_0p25.f{lt_str}.grib2"
                         )
                     else:
-                        url = f"s3://{bucket}/gefs.{d_str}/{h_str}/atmos/{res_dir}/{prod}.f{lt_str}"
+                        url = (
+                            f"https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/gefs.{d_str}/{h_str}/chem/pgrb2ap25/"
+                            f"gefs.chem.t{h_str}z.a2d_0p25.f{lt_str}.grib2"
+                        )
+                elif source.lower() == "aws":
+                    bucket = "noaa-gefs-pds"
+                    # s3://noaa-gefs-pds/gefs.20250324/00/atmos/pgrb2ap5/geavg.t00z.pgrb2a.0p50.f000
+                    res_dir = self.product_directory(prod)
+                    url = f"s3://{bucket}/gefs.{d_str}/{h_str}/atmos/{res_dir}/{prod}.f{lt_str}"
                 else:
                     # https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/gefs.20250325/00/atmos/pgrb2ap5/geavg.t00z.pgrb2a.0p50.f000
-                    res_dir = "pgrb2ap5" if "0p50" in prod else "pgrb2bp5"
+                    res_dir = self.product_directory(prod)
                     url = f"https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/gefs.{d_str}/{h_str}/atmos/{res_dir}/{prod}.f{lt_str}"
                 urls.append(url)
         return urls

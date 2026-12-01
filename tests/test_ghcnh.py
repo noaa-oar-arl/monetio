@@ -123,3 +123,51 @@ def test_open_dataset_local_files_xarray(tmp_path, monkeypatch):
 def test_open_dataset_requires_dates_or_files():
     with pytest.raises(ValueError, match="dates"):
         GHCNhReader().open_dataset()
+
+
+def test_read_station_file_ignores_comments_and_blanks(tmp_path):
+    """Station files support comments/blanks and reject empty files."""
+    from monetio.readers.ghcnh import _read_station_file
+
+    path = tmp_path / "stations.txt"
+    path.write_text("# global AR6 sample\nUSW00094728\n\n  AEI0000OMAA  # note\n")
+    assert _read_station_file(str(path)) == ["USW00094728", "AEI0000OMAA"]
+
+    empty = tmp_path / "empty.txt"
+    empty.write_text("# only a comment\n\n")
+    with pytest.raises(ValueError, match="no station IDs"):
+        _read_station_file(str(empty))
+
+
+def test_stations_file_selection_builds_urls(tmp_path, monkeypatch):
+    """``stations_file`` drives URL building like an inline siteid list."""
+    import monetio.readers.ghcnh as gh
+
+    path = tmp_path / "stations.txt"
+    path.write_text("USW00094728\nAEI0000OMAA\n")
+
+    captured = {}
+
+    def fake_read(fname, **kwargs):
+        captured.setdefault("files", []).append(fname)
+        return pd.DataFrame(
+            {
+                "siteid": ["USW00094728"],
+                "time": pd.to_datetime(["2026-05-01T00:00"]),
+                "latitude": [40.0],
+                "longitude": [-73.0],
+                "elevation": [10.0],
+                "temperature": [15.0],
+            }
+        )
+
+    monkeypatch.setattr(gh, "read_ghcnh_file", fake_read)
+    monkeypatch.setattr(gh, "read_station_list", lambda **k: _stations())
+    ds = gh.GHCNhReader().open_dataset(
+        dates=["2026-05-01"], stations_file=str(path), variables=["temperature"]
+    )
+    urls = captured["files"]
+    # IDs present in the station metadata are built; unknown ones are dropped
+    # (with a logged warning) rather than silently mis-fetched.
+    assert any("USW00094728" in u for u in urls)
+    assert "temperature" in ds

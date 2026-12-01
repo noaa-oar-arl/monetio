@@ -101,6 +101,24 @@ def read_station_list(**storage_options) -> pd.DataFrame:
     return df
 
 
+def _read_station_file(path: str) -> list[str]:
+    """Read one station ID per line, ignoring blanks and ``#`` comments.
+
+    Supports large, reproducible station subsets kept in a file instead of
+    hundreds of IDs inline in a configuration.
+    """
+    import pathlib
+
+    ids: list[str] = []
+    for line in pathlib.Path(path).read_text().splitlines():
+        text = line.split("#", 1)[0].strip()
+        if text:
+            ids.append(text)
+    if not ids:
+        raise ValueError(f"Station file '{path}' contains no station IDs.")
+    return ids
+
+
 def select_stations(
     stations: pd.DataFrame,
     *,
@@ -237,6 +255,7 @@ class GHCNhReader(PointReader):
         files: str | list[str] | None = None,
         dates: pd.DatetimeIndex | list[datetime] | datetime | str | slice | None = None,
         siteid: str | list[str] | None = None,
+        stations_file: str | None = None,
         box: list[float] | None = None,
         country: str | list[str] | None = None,
         state: str | list[str] | None = None,
@@ -265,6 +284,11 @@ class GHCNhReader(PointReader):
         variables : list of str, optional
             GHCNh variable names (default: temperature, dew point, both
             pressures, wind speed/direction, relative humidity).
+        stations_file : str, optional
+            Path to a text file with one station ID per line (``#`` comments
+            and blank lines ignored). Useful for large, reproducible station
+            subsets (e.g. a globally stratified AR6 sample) without listing
+            hundreds of IDs in a config. Merged with ``siteid``.
         layout : {"parquet", "psv"}
             Remote file layout; parquet (default) is far more compact.
         quality_filter : bool
@@ -274,6 +298,13 @@ class GHCNhReader(PointReader):
         as_xarray : bool
             Return xarray (default) or the tidy DataFrame.
         """
+        if stations_file:
+            ids = _read_station_file(stations_file)
+            siteid = list(
+                dict.fromkeys(
+                    [*(siteid if isinstance(siteid, list) else [siteid] if siteid else []), *ids]
+                )
+            )
         if files is None:
             if dates is None:
                 raise ValueError("Provide 'dates' (with station selection) or explicit 'files'.")
@@ -282,6 +313,17 @@ class GHCNhReader(PointReader):
             sites = select_stations(stations, siteid=siteid, box=box, country=country, state=state)
             if sites.empty:
                 raise ValueError("Station selection matched no GHCNh stations.")
+            # Report requested-but-unknown IDs rather than dropping them
+            # silently (no silent gaps in coverage).
+            if siteid:
+                requested = {str(s) for s in (siteid if isinstance(siteid, list) else [siteid])}
+                unknown = sorted(requested - set(sites.siteid.astype(str)))
+                if unknown:
+                    logger.warning(
+                        "GHCNh: %d requested station id(s) not in the GHCNh station list and were skipped: %s",
+                        len(unknown),
+                        unknown[:10],
+                    )
             files = build_urls(idx, sites, layout=layout)
         else:
             idx = _to_datetime_index(dates) if dates is not None else None

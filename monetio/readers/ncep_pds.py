@@ -175,6 +175,7 @@ class NCEPPDSReader(GriddedReader):
         var_mapping = {
             "O3MR": "ozone",
             "TMP": "temperature",
+            "DPT": "dew_point_temperature",
             "UGRD": "u_wind",
             "VGRD": "v_wind",
             "PRES": "pressure",
