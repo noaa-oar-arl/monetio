@@ -82,12 +82,21 @@ class NCEPPDSReader(GriddedReader):
                 raise ValueError("Either 'files' or 'dates' must be provided.")
             files = self.build_urls(dates, hour=hour, lead_time=lead_time, **build_kwargs)
 
-        if "engine" in kwargs and kwargs["engine"] != "grib2io":
-            raise ValueError(
-                f"Unsupported engine '{kwargs['engine']}' for NCEP GRIB products. "
-                "Use engine='grib2io'."
-            )
-        kwargs["engine"] = "grib2io"
+        # The grib2io engine is mandatory for NCEP GRIB products (URL-built
+        # retrievals and GRIB files). A caller may also point this reader at
+        # local NetCDF files (e.g. an offline forecast export); those are read
+        # with the requested xarray engine and only the naming harmonization
+        # below applies.
+        file_list = [files] if isinstance(files, str) else list(files)
+        netcdf_suffixes = (".nc", ".nc4", ".netcdf")
+        all_netcdf = all(str(f).lower().endswith(netcdf_suffixes) for f in file_list)
+        if not all_netcdf:
+            if "engine" in kwargs and kwargs["engine"] != "grib2io":
+                raise ValueError(
+                    f"Unsupported engine '{kwargs['engine']}' for NCEP GRIB products. "
+                    "Use engine='grib2io'."
+                )
+            kwargs["engine"] = "grib2io"
 
         # Translate deprecated VirtualiZarr/Icechunk flags to non-deprecated args.
         if virtualizarr_backend == "icechunk":
