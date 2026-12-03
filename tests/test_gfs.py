@@ -42,12 +42,86 @@ def test_gefs_build_urls():
     )
 
 
+def test_gefs_product_directory_covers_all_streams():
+    """Every GEFS stream resolves to its own archive directory.
+
+    Regression: the directory was chosen with ``"0p50" in product``, which sent
+    both pgrb2b (0.5 deg) and pgrb2s (0.25 deg) to pgrb2ap5, so those products
+    could never be retrieved.
+    """
+    cases = {
+        "gec00.tHHz.pgrb2a.0p50": "pgrb2ap5",
+        "gec00.tHHz.pgrb2b.0p50": "pgrb2bp5",
+        "gec00.tHHz.pgrb2s.0p25": "pgrb2sp25",
+        "gep01.tHHz.pgrb2a.0p25": "pgrb2ap25",
+    }
+    for product, expected in cases.items():
+        assert GEFSReader.product_directory(product) == expected
+
+
+def test_gefs_control_member_met_url():
+    """The control member's 0.25 deg surface stream is reachable.
+
+    pgrb2s.0p25 is the only small GEFS stream carrying both TMP and DPT at 2 m,
+    which is what a station met comparison needs.
+    """
+    urls = GEFSReader().build_urls(
+        pd.to_datetime(["2026-05-07"]), hour=12, lead_time=6, product="gec00.tHHz.pgrb2s.0p25"
+    )
+    assert (
+        urls[0] == "s3://noaa-gefs-pds/gefs.20260507/12/atmos/pgrb2sp25/gec00.t12z.pgrb2s.0p25.f006"
+    )
+
+
+def test_gefs_unknown_product_names_the_expected_letters():
+    """An unparsable product fails loudly instead of guessing a directory."""
+    with pytest.raises(ValueError, match="pgrb2a"):
+        GEFSReader.product_directory("gec00.tHHz.pgrb2z.0p50")
+
+
+def test_gefs_chem_url_on_nomads():
+    """GEFS-Aerosol resolves on the NOMADS mirror too (previously AWS-only)."""
+    urls = GEFSReader().build_urls(
+        pd.to_datetime(["2026-05-07"]), hour=12, lead_time=0, product="aerosol", source="nomads"
+    )
+    assert urls[0] == (
+        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/gefs.20260507/12/chem/pgrb2ap25/"
+        "gefs.chem.t12z.a2d_0p25.f000.grib2"
+    )
+
+
 def test_gdas_build_urls():
     reader = GDASReader()
     dates = pd.to_datetime(["2025-03-24"])
     urls = reader.build_urls(dates, hour=18, lead_time=0)
     assert len(urls) == 1
     assert urls[0] == "s3://noaa-gfs-bdp-pds/gdas.20250324/18/atmos/gdas.t18z.pgrb2.0p25.f000"
+
+
+def test_ncep_harmonize_maps_dewpoint():
+    """DPT is harmonized alongside its sibling surface fields.
+
+    Regression: TMP/UGRD/VGRD/PRES/RH were mapped but DPT was not, so a
+    2 m dewpoint comparison found `DPT` where every other field had a
+    descriptive name.
+    """
+    ds = xr.Dataset(
+        {
+            "TMP": (("y", "x"), [[280.0, 281.0]]),
+            "DPT": (("y", "x"), [[275.0, 276.0]]),
+            "UGRD": (("y", "x"), [[1.0, 2.0]]),
+            "VGRD": (("y", "x"), [[3.0, 4.0]]),
+            "PRES": (("y", "x"), [[100000.0, 100100.0]]),
+            "RH": (("y", "x"), [[50.0, 55.0]]),
+        },
+        coords={"y": [0.0], "x": [0.0, 1.0]},
+    )
+    harmonized = GEFSReader().harmonize(ds)
+    assert "dew_point_temperature" in harmonized
+    assert "DPT" not in harmonized
+    # Sibling fields keep working (the new entry must not shadow them).
+    for expected in ("temperature", "u_wind", "v_wind", "pressure", "relative_humidity"):
+        assert expected in harmonized
 
 
 @pytest.mark.parametrize(

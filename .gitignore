@@ -190,3 +190,7 @@ specs/
 .agents/skills/speckit-specify/SKILL.md
 .agents/skills/speckit-tasks/SKILL.md
 .agents/skills/speckit-taskstoissues/SKILL.md
+
+# Local test outputs and generated caches
+zarr_stores/
+tests/data/samples/**/*.grib2ioidx
