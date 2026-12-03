@@ -74,7 +74,7 @@ def test_gefs_control_member_met_url():
 
 
 def test_gefs_unknown_product_names_the_expected_letters():
-    """An unparseable product fails loudly instead of guessing a directory."""
+    """An unparsable product fails loudly instead of guessing a directory."""
     with pytest.raises(ValueError, match="pgrb2a"):
         GEFSReader.product_directory("gec00.tHHz.pgrb2z.0p50")
 

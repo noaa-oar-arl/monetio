@@ -73,7 +73,7 @@ def _to_datetime_index(dates) -> pd.DatetimeIndex:
         start = pd.Timestamp(dates.start)
         stop = pd.Timestamp(dates.stop)
         return pd.date_range(start, stop, freq="D")
-    if isinstance(dates, (str, datetime, pd.Timestamp)):
+    if isinstance(dates, str | datetime | pd.Timestamp):
         return pd.DatetimeIndex([pd.Timestamp(dates)])
     return pd.DatetimeIndex(pd.to_datetime(list(dates)))
 
