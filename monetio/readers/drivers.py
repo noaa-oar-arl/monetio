@@ -756,6 +756,47 @@ def _call_with_retries(
                 time.sleep(sleep_seconds)
 
 
+def _drop_surface_descriptor_coords(ds: xr.Dataset) -> xr.Dataset:
+    """Drop the scalar coordinates that name a single fixed-surface level.
+
+    When a multi-level filter is split into per-level loads, each part carries
+    its own scalar ``typeOfFirstFixedSurface``/``valueOfFirstFixedSurface``
+    coordinate. Merging them conflicts on those scalars even though the data
+    variables are distinct (a 2 m temperature and a surface pressure do not
+    collide). The level of each variable is already unambiguous from its own
+    coordinate/name, so the descriptors are dropped rather than overwritten --
+    ``compat="override"`` would silently attribute the wrong level instead.
+    """
+    descriptors = [
+        name
+        for name in ds.coords
+        if name not in ds.dims and str(name).lower().startswith(("typeof", "valueof", "surface"))
+    ]
+    return ds.drop_vars(descriptors) if descriptors else ds
+
+
+def _multi_surface_filter_values(filters: object) -> list:
+    """Return the distinct ``typeOfFirstFixedSurface`` values in a filter.
+
+    Returns an empty list unless the filter names **more than one** level, which
+    is the case grib2io's xarray backend cannot open in a single pass (it keeps
+    the surface as a scalar coordinate, not a dimension).
+    """
+    if not isinstance(filters, Mapping):
+        return []
+    requested = filters.get("typeOfFirstFixedSurface")
+    if requested is None:
+        return []
+    values = (
+        list(requested) if isinstance(requested, list | tuple | set | frozenset) else [requested]
+    )
+    distinct: list = []
+    for value in values:
+        if value not in distinct:
+            distinct.append(value)
+    return distinct if len(distinct) > 1 else []
+
+
 def _promote_grib2_scalar_time(ds: xr.Dataset) -> xr.Dataset:
     """Preprocess for multi-file GRIB2 concat: give each file a time coordinate.
 
@@ -1186,6 +1227,50 @@ class XarrayDriver:
 
         if preprocess:
             xr_kwargs["preprocess"] = preprocess
+
+        # grib2io's xarray backend stores typeOfFirstFixedSurface as a scalar
+        # coordinate rather than a dimension, so a filter naming several levels
+        # -- the natural way to ask for "2 m temperature and 10 m wind and
+        # surface pressure" -- fails with "filter to a single
+        # typeOfFirstFixedSurface". Split such a request into one load per
+        # level and merge the results. Files are already staged locally above,
+        # so each pass re-reads cheaply and no extra download happens.
+        surface_values = _multi_surface_filter_values(xr_kwargs.get("filters"))
+        if surface_values:
+            parts: list[xr.Dataset] = []
+            for surface_value in surface_values:
+                part_kwargs = dict(xr_kwargs)
+                part_kwargs["filters"] = {
+                    **dict(xr_kwargs["filters"]),
+                    "typeOfFirstFixedSurface": surface_value,
+                }
+                # `preprocess` runs once on the merged result below, so passing
+                # it here would apply user transforms several times.
+                part_kwargs.pop("preprocess", None)
+                parts.append(
+                    self._open_grib2io_native(
+                        file_list=file_list,
+                        xr_kwargs=part_kwargs,
+                        preprocess=None,
+                        retry_attempts=retry_attempts,
+                        retry_base_sleep=retry_base_sleep,
+                        icechunk_url=icechunk_url,
+                    )
+                )
+            try:
+                merged = xr.merge(
+                    [_drop_surface_descriptor_coords(part) for part in parts],
+                    compat="no_conflicts",
+                    join="outer",
+                    combine_attrs="override",
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    "Loading GRIB2 messages from several fixed-surface levels produced "
+                    f"conflicting variables ({exc}). Request the levels as separate datasets so "
+                    "each variable keeps an unambiguous vertical location."
+                ) from exc
+            return preprocess(merged) if preprocess else merged
 
         with warnings.catch_warnings():
             # Keep logs clean while preserving actionable user warnings.
