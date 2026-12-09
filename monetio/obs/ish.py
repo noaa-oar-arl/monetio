@@ -2,7 +2,7 @@
 
 https://www.ncei.noaa.gov/products/land-based-station/integrated-surface-database
 
-Data archive: https://noaa-isd-pds.s3.amazonaws.com/index.html#data/
+Data archive: https://noaa-isd-pds.s3.amazonaws.com/index.html
 """
 
 import dask
