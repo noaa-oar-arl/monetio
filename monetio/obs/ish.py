@@ -1,6 +1,8 @@
 """NOAA Integrated Surface Hourly (ISH; also known as ISD, Integrated Surface Data).
 
 https://www.ncei.noaa.gov/products/land-based-station/integrated-surface-database
+
+Data archive: https://noaa-isd-pds.s3.amazonaws.com/index.html
 """
 
 import dask
@@ -78,6 +80,8 @@ class ISH:
         URL for the ISD history file.
     history : DataFrame, optional
         ISD history file frame, read by :meth:`read_ish_history`, ``None`` until read.
+    fs : s3fs.S3FileSystem
+        Anonymous S3 filesystem, used to list available files.
     """
 
     _VAR_INFO = [
@@ -118,11 +122,14 @@ class ISH:
     WIDTHS = [width for _, _, width in _VAR_INFO]
 
     def __init__(self):
-        self.history_file = "https://www.ncei.noaa.gov/pub/data/noaa/isd-history.csv"
+        import s3fs
+
+        self.history_file = "https://noaa-isd-pds.s3.amazonaws.com/isd-history.csv"
         self.history = None
         self.df = None
         self.dates = None
         self.verbose = False
+        self.fs = s3fs.S3FileSystem(anon=True)
 
     def delimit(self, file_object, delimiter=","):
         """Iterate over the lines in a file yielding comma delimited versions.
@@ -262,7 +269,7 @@ class ISH:
         setting the :attr:`history` attribute.
         If both are unset, you get the entire history file.
 
-        https://www1.ncdc.noaa.gov/pub/data/noaa/isd-history.csv
+        https://noaa-isd-pds.s3.amazonaws.com/isd-history.csv
 
         The constructed 'station_id' column is a combination of the USAF and WBAN columns.
         This is done since USAF and WBAN alone are not unique in the history file.
@@ -275,17 +282,7 @@ class ISH:
         if dates is None:
             dates = self.dates
 
-        fname = self.history_file
-        try:
-            self.history = pd.read_csv(fname, parse_dates=["BEGIN", "END"])
-        except Exception:
-            # Fallback from legacy host to current NCEI host if needed
-            alt = fname.replace("www1.ncdc.noaa.gov", "www.ncei.noaa.gov")
-            if alt != fname:
-                self.history = pd.read_csv(alt, parse_dates=["BEGIN", "END"])
-                self.history_file = alt
-            else:
-                raise
+        self.history = pd.read_csv(self.history_file, parse_dates=["BEGIN", "END"])
         self.history.columns = [i.lower() for i in self.history.columns]
 
         if dates is not None:
@@ -485,7 +482,7 @@ class ISH:
         return objs
 
     def build_urls(self, dates=None, sites=None):
-        """Build URLs.
+        """Build HTTPS URLs for available files in the public ISD S3 archive.
 
         Parameters
         ----------
@@ -505,46 +502,38 @@ class ISH:
         if sites is None:
             sites = self.history
 
+        bucket_path = "noaa-isd-pds/data"
+        base_url = "https://noaa-isd-pds.s3.amazonaws.com/data"
         unique_years = pd.to_datetime(dates.year.unique(), format="%Y")
-        furls = []
-        # fnames = []
         if self.verbose:
             print("Building ISH URLs...")
-        url = "https://www.ncei.noaa.gov/pub/data/noaa"
-        # get each yearly urls available from the isd-lite site
-        if len(unique_years) > 1:
-            all_urls = []
-            if self.verbose:
-                print("multiple years needed... Getting all available years")
-            for date in unique_years.strftime("%Y"):
-                if self.verbose:
-                    print("Year:", date)
-                year_url = (
-                    pd.read_html(f"{url}/{date}/")[0]["Name"].iloc[2:-1].to_frame(name="name")
-                )
-                all_urls.append(
-                    f"{url}/{date}/" + year_url
-                )  # add the full url path to the file name only
 
-            all_urls = pd.concat(all_urls, ignore_index=True)
-        else:
-            year = unique_years.strftime("%Y")[0]
-            all_urls = pd.read_html(f"{url}/{year}/")[0]["Name"].iloc[2:-1].to_frame(name="name")
-            all_urls = f"{url}/{year}/" + all_urls
+        # Get the available files for each year
+        all_urls = []
+        for year in unique_years.strftime("%Y"):
+            if self.verbose:
+                print("Year:", year)
+            try:
+                keys = self.fs.ls(f"{bucket_path}/{year}/")
+            except FileNotFoundError:
+                continue
+            fnames = [key.rsplit("/", 1)[-1] for key in keys]
+            all_urls.extend(
+                f"{base_url}/{year}/{fname}" for fname in fnames if fname.endswith(".gz")
+            )
+        all_urls = pd.Series(all_urls, dtype=str).to_frame(name="name")
 
         # Construct expected URLs based on sites and year(s) requested
+        urls = []
         for syear in unique_years.strftime("%Y"):
             year_fnames = (
                 sites.usaf.astype(str) + "-" + sites.wban.astype(str) + "-" + syear + ".gz"
             )
             for fname in year_fnames:
-                furls.append(f"{url}/{syear}/{fname}")
+                urls.append(f"{base_url}/{syear}/{fname}")
 
-        # files needed for comparison
-        url = pd.Series(furls, index=None)
-
-        # ensure that all urls built are available
-        final_urls = pd.merge(url.to_frame(name="name"), all_urls, how="inner")
+        # Only available URLs
+        final_urls = pd.merge(pd.DataFrame({"name": urls}), all_urls, how="inner")
 
         return final_urls
 

@@ -345,6 +345,11 @@ to do.....
 Integrated Surface Database
 ---------------------------
 
+ISH retrieves full ISD station data and history metadata from the public
+`NOAA ISD S3 archive <https://noaa-isd-pds.s3.amazonaws.com/index.html>`_.
+Available station files are discovered using anonymous S3 access and read over HTTPS.
+ISH-Lite uses the ``isd-lite/data`` prefix in the same archive.
+
 .. code::   python
 
     dates = [pd.Timestamp('2012-01-01'), pd.Timestamp('2012-12-31')]
