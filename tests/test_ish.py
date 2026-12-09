@@ -9,13 +9,6 @@ from monetio.util import _get_pandas_version
 
 PD_GTE_3 = _get_pandas_version() >= (3, 0)
 
-try:
-    import requests
-
-    requests.head("https://www1.ncdc.noaa.gov/pub/data/noaa/")
-except Exception:
-    pytest.skip("NCEI server issues", allow_module_level=True)
-
 
 def test_ish_read_history():
     dates = pd.date_range("2020-09-01", "2020-09-02")
@@ -147,7 +140,7 @@ def test_ish_error_on_multiple_subset_options():
 
 
 def test_ish_read_url_direct():
-    url = "https://www1.ncdc.noaa.gov/pub/data/noaa/2020/717490-99999-2020.gz"
+    url = "https://noaa-isd-pds.s3.amazonaws.com/data/2020/717490-99999-2020.gz"
     ish_ = ish.ISH()
 
     df = ish_.read_data_frame(url)
@@ -176,3 +169,65 @@ def test_ish_bad_retries_error():
 
     with pytest.raises(ValueError, match="^`request_retries` must be >= 0"):
         ish.add_data(dates, site=site, request_retries=-1)
+
+
+@pytest.mark.parametrize("missing_year", [False, True])
+def test_ish_build_urls(monkeypatch, missing_year):
+    ish_ = ish.ISH()
+    dates = pd.to_datetime(["2019-12-31", "2020-01-01", "2020-01-02"])
+    sites = pd.DataFrame({"usaf": ["722244", "998169"], "wban": ["00358", "99999"]})
+    listed = []
+
+    def ls(path):
+        listed.append(path)
+        if path == "noaa-isd-pds/data/2019/":
+            if missing_year:
+                raise FileNotFoundError(path)
+            return ["noaa-isd-pds/data/2019/722244-00358-2019.gz"]
+        assert path == "noaa-isd-pds/data/2020/"
+        return [
+            "noaa-isd-pds/data/2020/722244-00358-2020.gz",
+            "noaa-isd-pds/data/2020/999999-99999-2020.gz",
+            "noaa-isd-pds/data/2020/998169-99999-2020.txt",
+        ]
+
+    monkeypatch.setattr(ish_.fs, "ls", ls)
+    ish_.dates = dates
+    ish_.history = sites
+    urls = ish_.build_urls()
+
+    expected = ["https://noaa-isd-pds.s3.amazonaws.com/data/2020/722244-00358-2020.gz"]
+    if not missing_year:
+        expected.insert(0, "https://noaa-isd-pds.s3.amazonaws.com/data/2019/722244-00358-2019.gz")
+    assert urls.columns.tolist() == ["name"]
+    assert urls.name.tolist() == expected
+    assert listed == ["noaa-isd-pds/data/2019/", "noaa-isd-pds/data/2020/"]
+
+
+def test_ish_build_urls_all_missing(monkeypatch):
+    ish_ = ish.ISH()
+
+    def ls(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(ish_.fs, "ls", ls)
+    urls = ish_.build_urls(
+        dates=pd.date_range("2020-09-01", "2020-09-02"),
+        sites=pd.DataFrame({"usaf": ["722244"], "wban": ["00358"]}),
+    )
+    assert urls.columns.tolist() == ["name"]
+    assert urls.empty
+
+
+def test_ish_build_urls_listing_error(monkeypatch):
+    ish_ = ish.ISH()
+
+    def ls(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(ish_.fs, "ls", ls)
+    with pytest.raises(PermissionError):
+        ish_.build_urls(
+            dates=pd.date_range("2020-09-01", "2020-09-02"),
+            sites=pd.DataFrame({"usaf": ["722244"], "wban": ["00358"]}),
+        )
