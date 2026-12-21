@@ -1,0 +1,15 @@
+[package]
+name = "monetio-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+monetio-core = { path = "../../crates/monetio-core" }
+numpy.workspace = true
+pyo3.workspace = true

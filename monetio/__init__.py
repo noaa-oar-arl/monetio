@@ -98,6 +98,10 @@ def load(source=None, /, files=None, **kwargs):
             file of several and records the skip (location, reason, category)
             in the result's provenance. Tolerance is never implied and never
             the default: without it, the first bad input fails the whole load.
+
+        ``backend="rust"``
+            Use the optional MONETIO Rust backend for supported local inputs.
+            This backend has its own reader options and CF-1.12 output schema.
     """
     if source is None:
         # Legacy keyword form: load(source="era5", ...). With a positional
@@ -106,16 +110,19 @@ def load(source=None, /, files=None, **kwargs):
         if "source" not in kwargs:
             raise TypeError("load() missing required positional argument: 'source'")
         source = kwargs.pop("source")
+    if kwargs.get("backend") == "rust":
+        from ._rust import open_dataset
+
+        kwargs.pop("backend")
+        open_reader = open_dataset(source_info(source).name)
+    else:
+        try:
+            reader_cls = _lazy.get_reader_class(source)
+        except KeyError:
+            raise _lazy.unknown_source_error(source) from None
+        open_reader = reader_cls().open_dataset
     try:
-        reader_cls = _lazy.get_reader_class(source)
-    except KeyError:
-        # An unknown name must report the same way as the other entry points
-        # (ValueError naming the source + the available list), not a bare
-        # KeyError from the manifest lookup.
-        raise _lazy.unknown_source_error(source) from None
-    reader = reader_cls()
-    try:
-        result = reader.open_dataset(files=files, **kwargs)
+        result = open_reader(files=files, **kwargs)
     except Exception as exc:
         # A failure must identify the inputs it came from. Readers annotate
         # their own errors at the exact site, but a failure raised in shared

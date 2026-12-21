@@ -163,6 +163,7 @@ package-data = {"monetio" = ["data/*.csv", "data/*.tsv", "data/*.txt", "data/*.p
 
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "network: tests that require network access",

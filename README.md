@@ -18,6 +18,12 @@ MONETIO officially supports Linux and macOS. Windows is not an officially suppor
 Check [the `develop` branch](https://github.com/noaa-oar-arl/monetio/tree/develop) for the most recent updates.
 In most cases, pull requests should target this branch.
 
+### Optional Rust readers
+
+On `v1`, install the [Rust companion package](native/monetio-rust/README.md) from the checkout with
+`pip install ./native/monetio-rust`. Pass `backend="rust"` to `monetio.load` for supported local
+tabular and HYSPLIT binary files. The companion documents its reader options and CF-1.12 output.
+
 ### Reference
 
 See [`CITATION.cff`](./CITATION.cff) for citation info or use [the GitHub support](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-citation-files).
