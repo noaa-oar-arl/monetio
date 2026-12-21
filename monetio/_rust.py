@@ -86,10 +86,10 @@ def open_dataset(source):
         )
         if files is None:
             files = resolve_files(source, options, storage_options, opener)
-            if files is not None and not isinstance(files, (str, os.PathLike)):
+            if files is not None and not isinstance(files, str | os.PathLike):
                 files = list(files)
-        inputs = [files] if isinstance(files, (str, os.PathLike)) else files
-        if not isinstance(inputs, (list, tuple)) or not inputs:
+        inputs = [files] if isinstance(files, str | os.PathLike) else files
+        if not isinstance(inputs, list | tuple) or not inputs:
             raise ValueError(f"{source}: backend='rust' requires one or more file paths")
         paths = [os.fsdecode(os.fspath(path)) for path in inputs]
         if "" in paths:
