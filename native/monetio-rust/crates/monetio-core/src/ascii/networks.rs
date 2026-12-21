@@ -948,9 +948,99 @@ pub fn read_nadp_files(
     Ok((dsg, skipped))
 }
 
-/// Parse NOAA GML / SHADOZ `l100` & `.dat` vertical ozonesonde ASCII files into CF-1.12 `timeSeriesProfile`.
-/// Handles `key : value` preambles (`Station`, `Latitude`, `Longitude`, `Launch Date`, `Launch Time`)
-/// followed by column-header + unit lines and vertical level rows (`Press`, `Alt`/`Height`, `Temp`, `RH`, `O3_mPa`, `O3_ppmv`).
+// NOAA GML .l100 has a two-line header. For example, "O3 # DN" and "O3 Res"
+// are distinct single columns, and the three "Ozone" columns have different units.
+const GML_L100_COLUMNS: &[(&str, &[f64])] = &[
+    ("lev", &[]),
+    ("press", &[9999.9]),
+    ("altitude", &[99.9, 999.9, 99.999, 999.999]),
+    ("theta", &[9999.9]),
+    ("temp", &[999.9]),
+    ("ftempv", &[999.9]),
+    ("rh", &[999.0]),
+    ("o3_mpa", &[99.90]),
+    ("o3_mixing_ratio", &[99.999]),
+    ("o3_int", &[99.9990]),
+    ("ptemp", &[999.9]),
+    ("o3_nd", &[999.999]),
+    ("o3_res", &[9999.0, 99999.0, 99.999]),
+    ("o3_uncert", &[99999.0, 99.999]),
+];
+
+fn gml_column_name(column: &str) -> &str {
+    if column.starts_with("press") {
+        "press"
+    } else if column.starts_with("alt") || column.starts_with("height") || column == "z" {
+        "altitude"
+    } else if column.starts_with("temp") {
+        "temp"
+    } else if column == "rh" || column.contains("humid") {
+        "rh"
+    } else if column.contains("mpa") || column == "p_o3" {
+        "o3_mpa"
+    } else if column.contains("ppmv") || column.contains("ppbv") || column == "o3" {
+        "o3_mixing_ratio"
+    } else {
+        column
+    }
+}
+
+fn gml_station_name(station: &str) -> &str {
+    match station {
+        "Boulder, CO" => "Boulder, Colorado",
+        "Hilo,Hawaii" => "Hilo, Hawaii",
+        "Huntsville" | "Huntsville, AL" => "Huntsville, Alabama",
+        "San Cristobal, Galapagos, Ecuador" => "San Cristobal, Galapagos",
+        "South Pole" => "South Pole, Antarctica",
+        "Trinidad Head, CA" => "Trinidad Head, California",
+        other => other,
+    }
+}
+
+fn gml_launch_timestamp(date: &str, time: &str) -> Option<i64> {
+    let mut time_parts = time.split_ascii_whitespace();
+    let clock = time_parts.next()?;
+    if time_parts.next().is_some_and(|zone| {
+        !zone.eq_ignore_ascii_case("GMT") && !zone.eq_ignore_ascii_case("UTC") && zone != "Z"
+    }) || time_parts.next().is_some()
+    {
+        return None;
+    }
+
+    let mut date_parts = date.split_ascii_whitespace();
+    let day = date_parts.next()?;
+    if let Some(month) = date_parts.next() {
+        const MONTHS: [&str; 12] = [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ];
+        let month = MONTHS.iter().position(|name| {
+            name.eq_ignore_ascii_case(month) || name[..3].eq_ignore_ascii_case(month)
+        })? + 1;
+        let day: u32 = day.parse().ok()?;
+        let year: i32 = date_parts.next()?.parse().ok()?;
+        if date_parts.next().is_some() {
+            return None;
+        }
+        let iso_date = format!("{year:04}-{month:02}-{day:02}");
+        parse_date_time_ordered_ns(&iso_date, clock, false)
+    } else {
+        parse_date_time_ordered_ns(date, clock, detect_dmy_order([date]))
+    }
+}
+
+/// Parse NOAA GML .l100 archives and simple tabular ozonesonde profiles into CF-1.12
+/// timeSeriesProfile arrays.
 pub fn read_gml_ozonesonde_files(
     files: &[String],
     tolerate_input: bool,
@@ -960,17 +1050,18 @@ pub fn read_gml_ozonesonde_files(
     let mut site_ids = Vec::new();
     let mut site_lat = Vec::new();
     let mut site_lon = Vec::new();
-
     let mut profile_ids = Vec::new();
     let mut reltimes = Vec::new();
     let mut launch_times_ns = Vec::new();
     let mut station_index = Vec::new();
     let mut row_size = Vec::new();
     let mut vars: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut observations = 0;
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
         let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines().peekable();
 
         let mut station = Path::new(path_name(path))
             .file_stem()
@@ -978,156 +1069,165 @@ pub fn read_gml_ozonesonde_files(
             .unwrap_or("gml_site")
             .split('_')
             .next()
-            .unwrap_or("gml_site")
-            .to_string();
+            .unwrap_or("gml_site");
         let mut lat = f64::NAN;
         let mut lon = f64::NAN;
-        let mut launch_date = String::new();
-        let mut launch_time = String::from("00:00:00");
-        let mut col_names: Vec<String> = Vec::new();
-        let mut in_data = false;
-        let mut level_count = 0i32;
+        let mut launch_date = "";
+        let mut launch_time = "";
+        let mut archive = false;
+        let mut columns: Vec<(String, &[f64])> = Vec::new();
+        let mut values: Vec<Vec<f64>> = Vec::new();
 
-        for raw in text.lines() {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') && !in_data && !trimmed.contains(':')
+        while let Some(raw) = lines.next() {
+            let line = raw.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if columns.is_empty() {
+                let header = line.trim_start_matches('#').trim();
+                if let Some((key, value)) = header.split_once(':') {
+                    let value = value.trim();
+                    match key.trim().to_ascii_lowercase().as_str() {
+                        "station" | "station name" | "site" | "siteid" if !value.is_empty() => {
+                            station = value;
+                        }
+                        "lat" | "latitude" => {
+                            lat = value
+                                .split_ascii_whitespace()
+                                .next()
+                                .and_then(|s| s.parse().ok())
+                                .unwrap_or(lat);
+                        }
+                        "lon" | "longitude" => {
+                            lon = value
+                                .split_ascii_whitespace()
+                                .next()
+                                .and_then(|s| s.parse().ok())
+                                .unwrap_or(lon);
+                        }
+                        "date" | "launch date" => launch_date = value,
+                        "time" | "launch time" => launch_time = value,
+                        _ => {}
+                    }
+                    continue;
+                }
+                let lower = header.to_ascii_lowercase();
+                if !(lower.contains("press") || lower.contains("level"))
+                    || !(lower.contains("temp") || lower.contains("o3") || lower.contains("alt"))
+                {
+                    continue;
+                }
+                let fields: Vec<_> = lower.split_ascii_whitespace().collect();
+                archive = fields.starts_with(&["level", "press", "alt", "pottp"])
+                    || (fields.starts_with(&["level", "press", "alt"])
+                        && lines.peek().is_some_and(|units| {
+                            units
+                                .split_ascii_whitespace()
+                                .any(|unit| unit.eq_ignore_ascii_case("atmcm"))
+                        }));
+                if archive {
+                    let count = GML_L100_COLUMNS.len() - usize::from(!lower.contains("uncert"));
+                    columns = GML_L100_COLUMNS[..count]
+                        .iter()
+                        .map(|&(name, missing)| (name.to_owned(), missing))
+                        .collect();
+                } else {
+                    let names = if lower.contains(',') {
+                        split_delimited_quoted(&lower, ',')
+                    } else {
+                        fields.iter().map(|s| (*s).to_owned()).collect()
+                    };
+                    for name in &names {
+                        let name = gml_column_name(name);
+                        if columns.iter().any(|(existing, _)| existing == name) {
+                            return Err(CoreError::malformed(
+                                path,
+                                format!("duplicate ozonesonde column {name:?}"),
+                            ));
+                        }
+                        columns.push((name.to_owned(), &[]));
+                    }
+                }
+                values = vec![Vec::new(); columns.len()];
+                continue;
+            }
+
+            let csv;
+            let tokens: Vec<&str> = if !archive && line.contains(',') {
+                csv = split_delimited_quoted(line, ',');
+                csv.iter().map(String::as_str).collect()
+            } else {
+                line.split_ascii_whitespace().collect()
+            };
+            // Unit rows and comments have no numeric level index.
+            if tokens
+                .first()
+                .and_then(|token| token.parse::<f64>().ok())
+                .is_none()
             {
                 continue;
             }
-            if !in_data {
-                let clean = trimmed.trim_start_matches('#').trim();
-                let low = clean.to_ascii_lowercase();
-                if (low.contains("press") || low.contains("level"))
-                    && (low.contains("temp") || low.contains("o3") || low.contains("alt"))
-                    && !clean.contains(':')
-                {
-                    let delim = if clean.contains(',') { Some(',') } else { None };
-                    col_names = match delim {
-                        Some(d) => split_delimited_quoted(clean, d),
-                        None => clean
-                            .split_ascii_whitespace()
-                            .map(|s| s.to_string())
-                            .collect(),
-                    }
-                    .into_iter()
-                    .map(|c| {
-                        let cl = c.to_ascii_lowercase();
-                        if cl.starts_with("press") {
-                            "press".into()
-                        } else if cl.starts_with("alt") || cl.starts_with("height") || cl == "z" {
-                            "altitude".into()
-                        } else if cl.starts_with("temp") {
-                            "temp".into()
-                        } else if cl == "rh" || cl.contains("humid") {
-                            "rh".into()
-                        } else if cl.contains("mpa") || cl == "o3_mpa" || cl == "p_o3" {
-                            "o3_mpa".into()
-                        } else if cl.contains("ppmv") || cl.contains("ppbv") || cl == "o3" {
-                            "o3_mixing_ratio".into()
-                        } else {
-                            cl
-                        }
-                    })
-                    .collect();
-                    in_data = true;
-                    continue;
-                }
-
-                if let Some((k, v)) = clean.split_once(':') {
-                    let kl = k.trim().to_ascii_lowercase();
-                    let val = v.trim();
-                    if kl.contains("station") || kl.contains("site") {
-                        if !val.is_empty() {
-                            station = val.to_string();
-                        }
-                    } else if kl.contains("lat") {
-                        lat = val
-                            .split_ascii_whitespace()
-                            .next()
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(lat);
-                    } else if kl.contains("lon") {
-                        lon = val
-                            .split_ascii_whitespace()
-                            .next()
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(lon);
-                    } else if kl.contains("date") && launch_date.is_empty() {
-                        launch_date = val.to_string();
-                    } else if kl.contains("time") {
-                        launch_time = val.to_string();
-                    }
-                }
-            } else {
-                let toks: Vec<String> = if trimmed.contains(',') {
-                    split_delimited_quoted(trimmed, ',')
+            if archive && tokens.len() != columns.len() {
+                return Err(CoreError::malformed(
+                    path,
+                    format!(
+                        "expected {} columns in GML .l100 profile row, found {}",
+                        columns.len(),
+                        tokens.len()
+                    ),
+                ));
+            }
+            if tokens.len() < columns.len() {
+                continue;
+            }
+            for ((token, (_, missing)), output) in tokens.iter().zip(&columns).zip(&mut values) {
+                let value = token.parse::<f64>().unwrap_or(f64::NAN);
+                let valid = if archive {
+                    value.is_finite() && !missing.contains(&value)
                 } else {
-                    trimmed
-                        .split_ascii_whitespace()
-                        .map(|s| s.to_string())
-                        .collect()
+                    value < 8999.0 && value > -899.0 && (value - 99.9).abs() > 1e-4
                 };
-                if toks.len() < col_names.len() || col_names.is_empty() {
-                    continue;
-                }
-                // Skip unit sub-header lines (e.g. `[hPa] [km] [C]`)
-                if toks[0].parse::<f64>().is_err() {
-                    continue;
-                }
-
-                if level_count == 0 {
-                    let dmy = detect_dmy_order([launch_date.as_str()]);
-                    let t_ns =
-                        parse_date_time_ordered_ns(&launch_date, &launch_time, dmy).unwrap_or(0);
-                    let s_idx = match site_map.get(&station) {
-                        Some(&i) => i,
-                        None => {
-                            let i = site_ids.len();
-                            site_map.insert(station.clone(), i);
-                            site_ids.push(station.clone());
-                            site_lat.push(lat);
-                            site_lon.push(lon);
-                            i
-                        }
-                    };
-                    let cur_obs: usize = row_size.iter().map(|&r| r as usize).sum();
-                    for cname in &col_names {
-                        vars.entry(cname.clone())
-                            .or_insert_with(|| vec![f64::NAN; cur_obs]);
-                    }
-                    profile_ids.push(format!("{station}_{}", profile_ids.len()));
-                    reltimes.push(launch_time.clone());
-                    launch_times_ns.push(t_ns);
-                    station_index.push(s_idx as i32);
-                    row_size.push(0);
-                }
-
-                for (ci, cname) in col_names.iter().enumerate() {
-                    let v = toks[ci]
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|&x| x < 8999.0 && x > -899.0 && (x - 99.9).abs() > 1e-4)
-                        .unwrap_or(f64::NAN);
-                    vars.get_mut(cname).unwrap().push(v);
-                }
-                level_count += 1;
-                if let Some(last) = row_size.last_mut() {
-                    *last += 1;
-                }
-                let target_obs: usize = row_size.iter().map(|&r| r as usize).sum();
-                for buf in vars.values_mut() {
-                    if buf.len() < target_obs {
-                        buf.push(f64::NAN);
-                    }
-                }
+                output.push(if valid { value } else { f64::NAN });
             }
         }
 
-        if level_count == 0 {
+        let levels = values.first().map_or(0, Vec::len);
+        if levels == 0 {
             return Err(CoreError::malformed(
                 path,
                 "GML ozonesonde file contained zero valid vertical profile levels",
             ));
+        }
+        let count = i32::try_from(levels)
+            .map_err(|_| CoreError::malformed(path, "too many levels in GML ozonesonde profile"))?;
+
+        // Only merge a profile after validation, so a tolerated malformed file leaves no partial rows.
+        let station = if archive {
+            gml_station_name(station)
+        } else {
+            station
+        };
+        let site = *site_map.entry(station.to_owned()).or_insert_with(|| {
+            let index = site_ids.len();
+            site_ids.push(station.to_owned());
+            site_lat.push(lat);
+            site_lon.push(lon);
+            index
+        });
+        profile_ids.push(format!("{station}_{}", profile_ids.len()));
+        reltimes.push(launch_time.to_owned());
+        // NumPy uses i64::MIN for missing datetime64 values.
+        launch_times_ns.push(gml_launch_timestamp(launch_date, launch_time).unwrap_or(i64::MIN));
+        station_index.push(site as i32);
+        row_size.push(count);
+        for ((name, _), column) in columns.into_iter().zip(values) {
+            vars.entry(name)
+                .or_insert_with(|| vec![f64::NAN; observations])
+                .extend(column);
+        }
+        observations += levels;
+        for column in vars.values_mut() {
+            column.resize(observations, f64::NAN);
         }
         Ok(())
     })?;

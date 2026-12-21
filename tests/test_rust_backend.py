@@ -63,6 +63,60 @@ def test_hysplit_eager_lazy_and_python_grid_values(native):
     assert list(rust.z.values) == [100, 200]
 
 
+def test_gml_ozonesonde_archive_matches_python(native):
+    from monetio.readers.gml_ozonesonde import COL_INFO_L100, read_100m
+
+    path = DATA / "samples/gml_ozonesonde/abl001_1967_04_27_16.l100"
+    expected = read_100m(str(path))
+    ds = monetio.load("gml_ozonesonde", files=path, backend="rust")
+
+    assert dict(ds.sizes) == {"site": 1, "profile": 1, "obs": 271}
+    assert ds.attrs["featureType"] == "timeSeriesProfile"
+    np.testing.assert_array_equal(ds.row_size, [271])
+    np.testing.assert_array_equal(ds.station_index, [0])
+    np.testing.assert_array_equal(ds.launch_time, [np.datetime64("1967-04-27T16:33:00")])
+    assert ds.siteid.item() == expected.siteid.iloc[0]
+    assert ds.latitude.item() == expected.latitude.iloc[0]
+    assert ds.longitude.item() == expected.longitude.iloc[0]
+    names = {"o3_press": "o3_mpa", "o3": "o3_mixing_ratio"}
+    for column in COL_INFO_L100:
+        actual = ds[names.get(column.name, column.name)]
+        np.testing.assert_allclose(actual, expected[column.name], rtol=0, atol=1e-12)
+        if column.units:
+            assert actual.attrs["units"] == column.units
+
+
+def test_gml_ozonesonde_no_uncertainty_and_missing_time(native, tmp_path):
+    from monetio.readers.gml_ozonesonde import read_100m
+
+    original = DATA / "samples/gml_ozonesonde/abl001_1967_04_27_16.l100"
+    lines = original.read_text().splitlines()
+    heading = next(i for i, line in enumerate(lines) if line.startswith("Level"))
+    lines[heading] = lines[heading].removesuffix("  O3 Uncert")
+    lines[heading + 1] = lines[heading + 1].rsplit(maxsplit=1)[0]
+    lines[heading + 2 :] = [
+        line.rsplit(maxsplit=1)[0] for line in lines[heading + 2 :] if line.strip()
+    ]
+    lines = [line for line in lines if not line.startswith("Launch Date")]
+    path = tmp_path / "no_uncertainty.l100"
+    path.write_text("\n".join(lines) + "\n")
+
+    expected = read_100m(str(path))
+    ds = monetio.load("gml_ozonesonde", files=path, backend="rust")
+    assert "o3_uncert" not in ds
+    assert np.isnat(ds.launch_time.values[0])
+    np.testing.assert_allclose(ds.o3_mpa, expected.o3_press)
+    np.testing.assert_allclose(ds.o3_res, expected.o3_res)
+
+    combined = monetio.load("gml_ozonesonde", files=[path, original], backend="rust")
+    np.testing.assert_array_equal(combined.row_size, [271, 271])
+    assert combined.o3_uncert.isel(obs=slice(271)).isnull().all().item()
+    np.testing.assert_allclose(
+        combined.o3_uncert.isel(obs=slice(271, None)),
+        read_100m(str(original)).o3_uncert,
+    )
+
+
 @pytest.mark.parametrize(
     ("source", "relative_path"),
     [("hysplit", "hysplit/cdump_1.bin"), ("pardump", "pardump/PARDUMP.bin")],

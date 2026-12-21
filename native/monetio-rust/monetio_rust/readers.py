@@ -865,10 +865,17 @@ def open_gml_ozonesonde(
     units = {
         "press": "hPa",
         "altitude": "km",
+        "theta": "K",
         "temp": "degC",
+        "ftempv": "degC",
         "rh": "%",
         "o3_mpa": "mPa",
         "o3_mixing_ratio": "ppmv",
+        "o3_int": "atm-cm",
+        "ptemp": "degC",
+        "o3_nd": "10^11 cm-3",
+        "o3_res": "DU",
+        "o3_uncert": "%",
     }
     coords = {
         "siteid": ("site", np.asarray(raw["site_ids"], dtype=object), {"cf_role": "timeseries_id"}),
