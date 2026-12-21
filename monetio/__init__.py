@@ -100,8 +100,10 @@ def load(source=None, /, files=None, **kwargs):
             the default: without it, the first bad input fails the whole load.
 
         ``backend="rust"``
-            Use the optional MONETIO Rust backend for supported local inputs.
+            Use the optional MONETIO Rust backend for supported inputs.
             This backend has its own reader options and CF-1.12 output schema.
+            AERONET, ISH and ISH-Lite stream remote text and gzip inputs.
+            HYSPLIT cdump and PARDUMP use remote byte ranges.
     """
     if source is None:
         # Legacy keyword form: load(source="era5", ...). With a positional

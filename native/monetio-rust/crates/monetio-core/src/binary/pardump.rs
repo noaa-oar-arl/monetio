@@ -1,9 +1,9 @@
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 use crate::binary::{checked_record_bytes, read_f32_be, read_i32_be};
 use crate::error::{CoreError, CoreResult};
+use crate::input::{open_sized, read_error, OpenInput};
 use crate::numeric::time::ymd_hms_ns;
 
 const HDR_SIZE: usize = 32;
@@ -43,9 +43,9 @@ pub fn scan_pardump_index(
     drange_ns: Option<(i64, i64)>,
     century: i32,
     sorti_filter: Option<&[i32]>,
+    open: &OpenInput<'_>,
 ) -> CoreResult<PardumpIndex> {
-    let mut file = File::open(path).map_err(|e| CoreError::io(path, e))?;
-    let file_size = file.metadata().map_err(|e| CoreError::io(path, e))?.len();
+    let (mut file, file_size) = open_sized(path, open)?;
     let mut records = Vec::new();
     let mut unique_sorti = HashSet::new();
     let allowed: Option<HashSet<i32>> = sorti_filter.map(|ids| ids.iter().copied().collect());
@@ -59,7 +59,7 @@ pub fn scan_pardump_index(
             break;
         }
         file.read_exact(&mut hdr)
-            .map_err(|e| CoreError::malformed(path, format!("truncated particle header: {e}")))?;
+            .map_err(|e| read_error(path, "truncated particle header", e))?;
 
         let parnum = read_i32_be(&hdr, 4);
         let mut year = read_i32_be(&hdr, 12);
@@ -93,9 +93,8 @@ pub fn scan_pardump_index(
 
         if in_range && parnum > 0 {
             buf.resize(data_bytes as usize, 0);
-            file.read_exact(&mut buf).map_err(|e| {
-                CoreError::malformed(path, format!("truncated particle block: {e}"))
-            })?;
+            file.read_exact(&mut buf)
+                .map_err(|e| read_error(path, "truncated particle block", e))?;
             let mut active = 0u32;
             for i in 0..(parnum as usize) {
                 let o = i * PARTICLE_SIZE;
@@ -126,7 +125,7 @@ pub fn scan_pardump_index(
             .map_err(|e| CoreError::io(path, e))?;
         let mut trailer = [0; 4];
         file.read_exact(&mut trailer)
-            .map_err(|e| CoreError::malformed(path, format!("truncated particle trailer: {e}")))?;
+            .map_err(|e| read_error(path, "truncated particle trailer", e))?;
         if trailer != hdr[..4] {
             return Err(CoreError::malformed(
                 path,
@@ -163,9 +162,9 @@ pub fn read_pardump_records(
     records: &[(i64, u64, u32)],
     sorti_filter: Option<&[i32]>,
     trajectory_ids: Option<&[i32]>,
+    open: &OpenInput<'_>,
 ) -> CoreResult<PardumpBatch> {
-    let mut file = File::open(path).map_err(|e| CoreError::io(path, e))?;
-    let file_size = file.metadata().map_err(|e| CoreError::io(path, e))?.len();
+    let (mut file, file_size) = open_sized(path, open)?;
     let allowed: Option<HashSet<i32>> = sorti_filter.map(|ids| ids.iter().copied().collect());
 
     let mut times_ns = Vec::new();
@@ -189,7 +188,7 @@ pub fn read_pardump_records(
         file.seek(SeekFrom::Start(offset))
             .map_err(|e| CoreError::io(path, e))?;
         file.read_exact(&mut buf)
-            .map_err(|e| CoreError::malformed(path, format!("truncated particle block: {e}")))?;
+            .map_err(|e| read_error(path, "truncated particle block", e))?;
 
         for i in 0..(parnum as usize) {
             let o = i * PARTICLE_SIZE;

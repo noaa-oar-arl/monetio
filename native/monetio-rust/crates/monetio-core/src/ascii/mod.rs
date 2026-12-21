@@ -12,9 +12,45 @@ pub mod skynet;
 pub mod surfrad;
 
 use std::fs;
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Cursor, Read};
 
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::{path_name, read_error, OpenInput};
+
+pub fn open_text(path: &str, open: &OpenInput<'_>) -> CoreResult<Box<dyn BufRead>> {
+    let name = path_name(path);
+    if name.ends_with(".zip") {
+        return Ok(Box::new(Cursor::new(read_decompressed_bytes(path)?)));
+    }
+    let file = BufReader::new(open(path).map_err(|err| CoreError::io(path, err))?);
+    if name.ends_with(".gz") {
+        Ok(Box::new(BufReader::new(
+            flate2::bufread::MultiGzDecoder::new(file),
+        )))
+    } else {
+        Ok(Box::new(file))
+    }
+}
+
+pub fn read_line<'a>(
+    input: &mut dyn BufRead,
+    buffer: &'a mut Vec<u8>,
+    path: &str,
+) -> CoreResult<Option<&'a [u8]>> {
+    buffer.clear();
+    let len = input.read_until(b'\n', buffer).map_err(|err| {
+        if path_name(path).ends_with(".gz") && err.kind() == std::io::ErrorKind::InvalidInput {
+            CoreError::malformed(path, format!("gzip decode failed: {err}"))
+        } else {
+            read_error(path, "could not read text stream", err)
+        }
+    })?;
+    if len == 0 {
+        return Ok(None);
+    }
+    let line = buffer.strip_suffix(b"\n").unwrap_or(buffer);
+    Ok(Some(line.strip_suffix(b"\r").unwrap_or(line)))
+}
 
 fn is_auxiliary_zip_entry(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();

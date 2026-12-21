@@ -10,6 +10,7 @@ on:
       - 'monetio/_manifest.py'
       - 'monetio/_rust.py'
       - 'tests/test_rust_backend.py'
+      - 'tests/test_rust_remote.py'
       - '.github/workflows/rust-backend.yml'
 
 permissions:
@@ -37,4 +38,4 @@ jobs:
           cargo test --locked --manifest-path native/monetio-rust/Cargo.toml -p monetio-core
           (cd native/monetio-rust && maturin build --release --locked --out ../../native-dist)
           python -m pip install native-dist/*.whl
-          python -m pytest --import-mode=importlib -q native/monetio-rust/tests tests/test_rust_backend.py tests/test_lazy_import.py
+          python -m pytest --import-mode=importlib -q native/monetio-rust/tests tests/test_rust_backend.py tests/test_rust_remote.py tests/test_lazy_import.py

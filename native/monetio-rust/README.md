@@ -16,15 +16,35 @@ cdump = monetio.load(
 )
 ```
 
-Supply paths to local files. Source-specific keywords follow the entry points below, and
+Supply paths to local files or URLs for the remote readers below. Source-specific keywords follow the entry points below, and
 binary time range selection uses `drange_ns=(start_ns, end_ns)`. Dask-backed reads cover
 packed HYSPLIT concentration files and PARDUMP. PARDUMP builds its index by reading
 particle records once up front. Computing a selected Dask chunk reads its records again.
 For PARDUMP, group files from one run per load so particle IDs refer to the same
 trajectories across files.
 Point and profile readers emit CF-1.12 layouts. HYSPLIT uses the heights from its binary
-header for the `z` coordinate. Existing Python readers cover remote access, globbing,
-and their source-specific metadata and preprocessing.
+header for the `z` coordinate. Existing Python readers cover globbing and their
+source-specific metadata and preprocessing.
+
+## Remote input
+
+```python
+observations = monetio.load("aeronet", files=aeronet_url, backend="rust")
+concentrations = monetio.load(
+    "hysplit", files=cdump_url, backend="rust", defer=True, chunks={"time": 4}
+)
+```
+
+- AERONET, ISH and ISH-Lite read remote plain text and gzip incrementally. Rust
+  retains parsed observations for the final CF dataset. Keep the station filename in
+  ISH-Lite URLs so the reader can derive the station ID. ZIP archives are local inputs.
+- Packed HYSPLIT cdump and PARDUMP use seekable remote files. An HTTP server must
+  support byte-range requests and expose the object size. PARDUMP reads particle
+  records while indexing, then fetches the records needed by selected Dask chunks.
+  Use immutable files for the lifetime of a deferred dataset.
+- MONETIO passes `storage_options` to fsspec. Install the protocol driver for
+  S3 or GCS and configure credentials on each Dask worker that reads private data.
+  The other Rust readers accept local files.
 
 ## Supported formats
 
@@ -67,6 +87,6 @@ CF-checker coverage before the Rust backend becomes a default.
 ```bash
 cargo test --locked --manifest-path native/monetio-rust/Cargo.toml -p monetio-core
 python -m pip install pytest 'dask[array,dataframe]'
-python -m pytest --import-mode=importlib native/monetio-rust/tests tests/test_rust_backend.py
+python -m pytest --import-mode=importlib native/monetio-rust/tests tests/test_rust_backend.py tests/test_rust_remote.py
 python scripts/benchmark_rust_backend.py
 ```

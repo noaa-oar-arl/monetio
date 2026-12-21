@@ -1,4 +1,5 @@
-from typing import Any
+from collections.abc import Callable
+from typing import IO, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -54,29 +55,34 @@ def scan_cdump_index(
     drange_ns: tuple[int, int] | None = None,
     century: int | None = None,
     sample_time_stamp: str = "start",
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_cdump_chunk(
     path: str,
     block_tuples: list[tuple[int, int, int, int]],
     shape: tuple[int, int, int, int],
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> npt.NDArray[np.float32]: ...
 def read_cdump_eager(
     path: str,
     drange_ns: tuple[int, int] | None = None,
     century: int | None = None,
     sample_time_stamp: str = "start",
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def scan_pardump_index(
     path: str,
     drange_ns: tuple[int, int] | None = None,
     century: int = 2000,
     sorti_filter: list[int] | None = None,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_pardump_records(
     path: str,
     records: list[tuple[int, int, int]],
     sorti_filter: list[int] | None = None,
     trajectory_ids: list[int] | None = None,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_igra2_station_list(path: str) -> dict[str, Any]: ...
 def read_igra2(
@@ -103,8 +109,12 @@ def read_ghcnh_psv(
     siteids: list[str] | None = None,
     tolerate_input: bool = False,
 ) -> dict[str, Any]: ...
-def read_ish(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_ish_lite(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
+def read_ish(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_ish_lite(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
 def read_pandora_txt(
     files: list[str],
     allowed_qa_flags: list[int] | None = None,
@@ -170,6 +180,7 @@ def read_aeronet(
     bbox: tuple[float, float, float, float] | None = None,
     siteids: list[str] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def tspack_interp_2d(
     source_wvs: npt.NDArray[np.float64],

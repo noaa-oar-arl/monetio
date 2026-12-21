@@ -1,15 +1,15 @@
 use std::path::Path;
 
-use crate::ascii::{
-    collect_with_tolerance, read_decompressed_bytes, slice_bytes_trimmed, split_byte_lines,
-};
+use crate::ascii::{collect_with_tolerance, open_text, read_line, slice_bytes_trimmed};
 use crate::dsg::{scatter_orthogonal_timeseries, OrthogonalTimeSeries};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::{path_name, OpenInput};
 use crate::numeric::time::ymd_hms_ns;
 
 pub fn read_ish_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -26,10 +26,34 @@ pub fn read_ish_files(
     let mut p = Vec::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let mut input = open_text(path, open)?;
+        let mut buffer = Vec::new();
         let before = times_ns.len();
 
-        for line in split_byte_lines(&bytes) {
+        loop {
+            let line = match read_line(&mut *input, &mut buffer, path) {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(err) => {
+                    times_ns.truncate(before);
+                    site_ids.truncate(before);
+                    for values in [
+                        &mut lats,
+                        &mut lons,
+                        &mut elevs,
+                        &mut wdir,
+                        &mut ws,
+                        &mut ceiling,
+                        &mut vsb,
+                        &mut t,
+                        &mut dpt,
+                        &mut p,
+                    ] {
+                        values.truncate(before);
+                    }
+                    return Err(err);
+                }
+            };
             if line.len() < 105 {
                 continue;
             }
@@ -139,6 +163,7 @@ pub fn read_ish_files(
 pub fn read_ish_lite_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -153,7 +178,7 @@ pub fn read_ish_lite_files(
     let mut precip_6hr = Vec::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let fname = Path::new(path)
+        let fname = Path::new(path_name(path))
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("unknown");
@@ -164,8 +189,8 @@ pub fn read_ish_lite_files(
             "unknown".to_string()
         };
 
-        let bytes = read_decompressed_bytes(path)?;
-        let text = String::from_utf8_lossy(&bytes);
+        let mut input = open_text(path, open)?;
+        let mut buffer = Vec::new();
         let before = times_ns.len();
 
         let clean = |tok: &str, div: f64| -> f64 {
@@ -175,7 +200,28 @@ pub fn read_ish_lite_files(
             }
         };
 
-        for line in text.lines() {
+        loop {
+            let line = match read_line(&mut *input, &mut buffer, path) {
+                Ok(Some(line)) => String::from_utf8_lossy(line),
+                Ok(None) => break,
+                Err(err) => {
+                    times_ns.truncate(before);
+                    site_ids.truncate(before);
+                    for values in [
+                        &mut t2m,
+                        &mut dew_pt_temp,
+                        &mut press,
+                        &mut wdir,
+                        &mut ws,
+                        &mut sky_condition,
+                        &mut precip_1hr,
+                        &mut precip_6hr,
+                    ] {
+                        values.truncate(before);
+                    }
+                    return Err(err);
+                }
+            };
             let cols: Vec<&str> = line.split_ascii_whitespace().collect();
             if cols.len() < 12 {
                 continue;

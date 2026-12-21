@@ -21,8 +21,9 @@ In most cases, pull requests should target this branch.
 ### Optional Rust readers
 
 On `v1`, install the [Rust companion package](native/monetio-rust/README.md) from the checkout with
-`pip install ./native/monetio-rust`. Pass `backend="rust"` to `monetio.load` for supported local
-tabular and HYSPLIT binary files. The companion documents its reader options and CF-1.12 output.
+`pip install ./native/monetio-rust`. Pass `backend="rust"` to `monetio.load` for supported
+tabular and HYSPLIT binary files. The companion documents which readers accept remote
+inputs, their options, and CF-1.12 output.
 
 ### Reference
 

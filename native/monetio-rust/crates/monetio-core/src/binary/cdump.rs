@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 
 use crate::binary::{checked_record_bytes, read_f32_be, read_i16_be, read_i32_be};
 use crate::error::{CoreError, CoreResult};
+use crate::input::{open_sized, read_error, OpenInput};
 use crate::numeric::time::ymd_hms_ns;
 
 #[derive(Debug, Clone)]
@@ -42,19 +42,19 @@ pub fn scan_cdump_index(
     drange_ns: Option<(i64, i64)>,
     century: Option<i32>,
     sample_time_stamp: &str,
+    open: &OpenInput<'_>,
 ) -> CoreResult<CdumpIndex> {
     if !matches!(sample_time_stamp, "start" | "end") {
         return Err(CoreError::InvalidArgument(
             "sample_time_stamp must be 'start' or 'end'".into(),
         ));
     }
-    let file = File::open(path).map_err(|e| CoreError::io(path, e))?;
-    let file_size = file.metadata().map_err(|e| CoreError::io(path, e))?.len();
+    let (file, file_size) = open_sized(path, open)?;
     let mut file = BufReader::new(file);
 
-    let read_exact_checked = |f: &mut BufReader<File>, buf: &mut [u8]| -> CoreResult<()> {
+    let read_exact_checked = |f: &mut dyn Read, buf: &mut [u8]| -> CoreResult<()> {
         f.read_exact(buf)
-            .map_err(|e| CoreError::malformed(path, format!("unexpected EOF: {e}")))
+            .map_err(|e| read_error(path, "unexpected EOF", e))
     };
 
     let mut rec1 = [0u8; 40];
@@ -280,6 +280,7 @@ pub fn read_cdump_chunk(
     path: &str,
     block_tuples: &[(usize, usize, u64, u32)],
     shape: (usize, usize, usize, usize),
+    open: &OpenInput<'_>,
 ) -> CoreResult<Vec<f32>> {
     let (nt, nz, nlat, nlon) = shape;
     let total = [nt, nz, nlat, nlon]
@@ -294,8 +295,7 @@ pub fn read_cdump_chunk(
         return Ok(out);
     }
 
-    let mut file = File::open(path).map_err(|e| CoreError::io(path, e))?;
-    let file_size = file.metadata().map_err(|e| CoreError::io(path, e))?.len();
+    let (mut file, file_size) = open_sized(path, open)?;
     let mut scratch = Vec::new();
 
     for &(t_i, z_i, offset, ne) in block_tuples {
@@ -316,7 +316,7 @@ pub fn read_cdump_chunk(
         file.seek(SeekFrom::Start(offset))
             .map_err(|e| CoreError::io(path, e))?;
         file.read_exact(&mut scratch)
-            .map_err(|e| CoreError::malformed(path, format!("truncated chunk block: {e}")))?;
+            .map_err(|e| read_error(path, "truncated chunk block", e))?;
 
         let base = (t_i * nz + z_i) * nlat * nlon;
         for k in 0..(ne as usize) {
@@ -348,8 +348,9 @@ pub fn read_cdump_eager(
     drange_ns: Option<(i64, i64)>,
     century: Option<i32>,
     sample_time_stamp: &str,
+    open: &OpenInput<'_>,
 ) -> CoreResult<CdumpEagerData> {
-    let index = scan_cdump_index(path, drange_ns, century, sample_time_stamp)?;
+    let index = scan_cdump_index(path, drange_ns, century, sample_time_stamp, open)?;
     let nt = index.times_ns.len();
     let nz = index.levels.len();
     let nlat = index.nlat;
@@ -363,7 +364,7 @@ pub fn read_cdump_eager(
             .filter(|b| b.species_idx == sp_i)
             .map(|b| (b.time_idx, b.level_idx, b.byte_offset, b.ne))
             .collect();
-        let data = read_cdump_chunk(path, &tuples, (nt, nz, nlat, nlon))?;
+        let data = read_cdump_chunk(path, &tuples, (nt, nz, nlat, nlon), open)?;
         arrays.insert(sp_name.clone(), data);
     }
 

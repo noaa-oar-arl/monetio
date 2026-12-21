@@ -77,7 +77,7 @@ def test_native_path_and_options_errors(native, tmp_path):
     with pytest.raises(FileNotFoundError, match="missing.txt"):
         monetio.load("aeronet", files=tmp_path / "missing.txt", backend="rust")
     with pytest.raises(OptionUnsupportedError, match="local file paths"):
-        monetio.load("aeronet", files="https://example.com/data.txt", backend="rust")
+        monetio.load("aqs", files="https://example.com/data.csv", backend="rust")
     with pytest.raises(OptionUnsupportedError, match="defer"):
         monetio.load("aeronet", files="local.txt", backend="rust", defer=True)
     with pytest.raises(OptionUnsupportedError, match="backend"):

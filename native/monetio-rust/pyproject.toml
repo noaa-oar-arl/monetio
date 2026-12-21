@@ -4,13 +4,14 @@ build-backend = "maturin"
 
 [project]
 name = "monetio-rust"
-version = "0.5.0"
+version = "0.6.0"
 description = "First-class Rust core and pure CF-1.12 DSG backend for MONETIO"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
+    "fsspec[http]",
     "numpy>=1.26",
     "pandas>=2.1",
     "xarray>=2024.1",

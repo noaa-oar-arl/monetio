@@ -37,10 +37,11 @@ def _load_cdump_block(
     path: str,
     block_tuples: list[tuple[int, int, int, int]],
     shape: tuple[int, int, int, int],
+    opener,
 ) -> np.ndarray:
     from . import _core
 
-    return _core.read_cdump_chunk(path, block_tuples, shape)
+    return _core.read_cdump_chunk(path, block_tuples, shape, opener=opener)
 
 
 def _open_single_cdump(
@@ -52,12 +53,17 @@ def _open_single_cdump(
     use_lazy: bool,
     chunks: dict[str, int] | None,
     check_grid: bool,
+    opener,
 ) -> xr.Dataset:
     from . import _core
 
     if not use_lazy:
         raw = _core.read_cdump_eager(
-            path, drange_ns=drange_ns, century=century, sample_time_stamp=sample_time_stamp
+            path,
+            drange_ns=drange_ns,
+            century=century,
+            sample_time_stamp=sample_time_stamp,
+            opener=opener,
         )
         lat_2d, lon_2d = _cdump_latlon(
             raw["nlat"], raw["nlon"], raw["dlat"], raw["dlon"], raw["llcrnr_lat"], raw["llcrnr_lon"]
@@ -101,7 +107,11 @@ def _open_single_cdump(
     import dask.array as da
 
     idx = _core.scan_cdump_index(
-        path, drange_ns=drange_ns, century=century, sample_time_stamp=sample_time_stamp
+        path,
+        drange_ns=drange_ns,
+        century=century,
+        sample_time_stamp=sample_time_stamp,
+        opener=opener,
     )
     nt = len(idx["times_ns"])
     nz = len(idx["levels"])
@@ -134,7 +144,9 @@ def _open_single_cdump(
             t1 = min(nt, t0 + t_chunk)
             local_tuples = blocks_by_chunk.get((sp_i, chunk_idx), [])
             c_shape = (t1 - t0, nz, ny, nx)
-            delayed_arr = dask.delayed(_load_cdump_block, pure=True)(path, local_tuples, c_shape)
+            delayed_arr = dask.delayed(_load_cdump_block, pure=True)(
+                path, local_tuples, c_shape, opener
+            )
             dask_chunks.append(da.from_delayed(delayed_arr, shape=c_shape, dtype=np.float32))
         arr = (
             da.concatenate(dask_chunks, axis=0)
@@ -172,6 +184,7 @@ def open_hysplit_cdump(
     lazy: bool = False,
     defer: bool = False,
     chunks: dict[str, int] | None = None,
+    _opener=None,
 ) -> xr.Dataset:
     """Open single or multiple HYSPLIT `cdump` binary files into a 4D `(time, z, y, x)` Dataset."""
     from . import _core
@@ -195,6 +208,7 @@ def open_hysplit_cdump(
             use_lazy=use_lazy,
             chunks=chunks,
             check_grid=check_grid,
+            opener=_opener,
         )
         for p in paths
     ]
@@ -215,10 +229,11 @@ def _load_pardump_batch(
     sorti_filter: list[int] | None,
     traj_ids: list[int],
     expected_count: int,
+    opener,
 ) -> dict[str, np.ndarray]:
     from . import _core
 
-    batch = _core.read_pardump_records(path, [rec_tuple], sorti_filter, traj_ids)
+    batch = _core.read_pardump_records(path, [rec_tuple], sorti_filter, traj_ids, opener=opener)
     if len(batch["times_ns"]) != expected_count:
         raise _core.MalformedInputError(f"{path}: particle count changed after indexing")
     return batch
@@ -237,6 +252,7 @@ def open_pardump(
     lazy: bool = False,
     defer: bool = False,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Open single or multiple PARDUMP binary files into a pure CF-1.12 `trajectory` Dataset."""
     from . import _core
@@ -248,7 +264,9 @@ def open_pardump(
         raise ValueError("lazy PARDUMP output requires as_xarray=True")
 
     indexes = [
-        _core.scan_pardump_index(p, drange_ns=drange_ns, century=century, sorti_filter=sorti)
+        _core.scan_pardump_index(
+            p, drange_ns=drange_ns, century=century, sorti_filter=sorti, opener=_opener
+        )
         for p in paths
     ]
     global_traj_ids = sorted({tid for idx in indexes for tid in idx["trajectory_ids"]})
@@ -262,6 +280,7 @@ def open_pardump(
                 [(r[0], r[1], r[2]) for r in idx["records"]],
                 sorti,
                 global_traj_ids,
+                opener=_opener,
             )
             for idx in indexes
             if idx["records"]
@@ -312,7 +331,12 @@ def open_pardump(
     for idx in indexes:
         for rec_time, rec_off, rec_parnum, active_count in idx["records"]:
             delayed_batch = dask.delayed(_load_pardump_batch, pure=True)(
-                idx["path"], (rec_time, rec_off, rec_parnum), sorti, global_traj_ids, active_count
+                idx["path"],
+                (rec_time, rec_off, rec_parnum),
+                sorti,
+                global_traj_ids,
+                active_count,
+                _opener,
             )
             for col, dt in col_dtypes.items():
                 field_task = dask.delayed(_extract_pardump_field, pure=True)(delayed_batch, col)

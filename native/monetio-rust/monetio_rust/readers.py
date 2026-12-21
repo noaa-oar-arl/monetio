@@ -197,10 +197,13 @@ def open_ish(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_ish(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_ish(
+        _as_list(files), tolerate_input=_parse_tolerate(tolerate), opener=_opener
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units={"wdir": "deg", "ws": "m/s", "t": "degC", "dpt": "degC", "p": "hPa"},
@@ -214,10 +217,13 @@ def open_ish_lite(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_ish_lite(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_ish_lite(
+        _as_list(files), tolerate_input=_parse_tolerate(tolerate), opener=_opener
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units={"t2m": "degC", "dew_pt_temp": "degC", "press": "hPa", "wdir": "deg", "ws": "m/s"},
@@ -997,6 +1003,7 @@ def open_aeronet(
     siteid: str | list[str] | None = None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Open AERONET V3 Direct-Sun or Inversion files natively via Rust into CF-1.12 `timeSeries`.
 
@@ -1039,6 +1046,7 @@ def open_aeronet(
         bbox=bbox,
         siteids=site_list,
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
 
     if payload["representation"] == "orthogonal":

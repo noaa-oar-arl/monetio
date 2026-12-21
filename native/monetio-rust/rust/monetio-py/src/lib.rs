@@ -1,3 +1,5 @@
+mod input;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -28,6 +30,9 @@ fn to_py_err(err: CoreError) -> PyErr {
             MalformedInputError::new_err(format!("{path}: {message}"))
         }
         CoreError::Io { path, source } => {
+            if let Some(error) = source.get_ref().and_then(|err| err.downcast_ref::<PyErr>()) {
+                return Python::attach(|py| error.clone_ref(py));
+            }
             let message = format!("{path}: {source}");
             match source.kind() {
                 std::io::ErrorKind::NotFound => PyFileNotFoundError::new_err(message),
@@ -325,16 +330,21 @@ fn build_cf_ragged_indexed<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, drange_ns=None, century=None, sample_time_stamp="start"))]
+#[pyo3(signature = (path, drange_ns=None, century=None, sample_time_stamp="start", opener=None))]
 fn scan_cdump_index<'py>(
     py: Python<'py>,
     path: String,
     drange_ns: Option<(i64, i64)>,
     century: Option<i32>,
     sample_time_stamp: &str,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let idx = py
-        .detach(|| cdump::scan_cdump_index(&path, drange_ns, century, sample_time_stamp))
+        .detach(|| {
+            cdump::scan_cdump_index(&path, drange_ns, century, sample_time_stamp, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
 
     let dict = PyDict::new(py);
@@ -359,14 +369,20 @@ fn scan_cdump_index<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature = (path, block_tuples, shape, opener=None))]
 fn read_cdump_chunk<'py>(
     py: Python<'py>,
     path: String,
     block_tuples: Vec<(usize, usize, u64, u32)>,
     shape: (usize, usize, usize, usize),
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, numpy::PyArray4<f32>>> {
     let flat = py
-        .detach(|| cdump::read_cdump_chunk(&path, &block_tuples, shape))
+        .detach(|| {
+            cdump::read_cdump_chunk(&path, &block_tuples, shape, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let arr4 =
         Array4::from_shape_vec(shape, flat).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -374,16 +390,21 @@ fn read_cdump_chunk<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, drange_ns=None, century=None, sample_time_stamp="start"))]
+#[pyo3(signature = (path, drange_ns=None, century=None, sample_time_stamp="start", opener=None))]
 fn read_cdump_eager<'py>(
     py: Python<'py>,
     path: String,
     drange_ns: Option<(i64, i64)>,
     century: Option<i32>,
     sample_time_stamp: &str,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let eager = py
-        .detach(|| cdump::read_cdump_eager(&path, drange_ns, century, sample_time_stamp))
+        .detach(|| {
+            cdump::read_cdump_eager(&path, drange_ns, century, sample_time_stamp, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
 
     let nt = eager.index.times_ns.len();
@@ -413,16 +434,25 @@ fn read_cdump_eager<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, drange_ns=None, century=2000, sorti_filter=None))]
+#[pyo3(signature = (path, drange_ns=None, century=2000, sorti_filter=None, opener=None))]
 fn scan_pardump_index<'py>(
     py: Python<'py>,
     path: String,
     drange_ns: Option<(i64, i64)>,
     century: i32,
     sorti_filter: Option<Vec<i32>>,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let idx = py
-        .detach(|| pardump::scan_pardump_index(&path, drange_ns, century, sorti_filter.as_deref()))
+        .detach(|| {
+            pardump::scan_pardump_index(
+                &path,
+                drange_ns,
+                century,
+                sorti_filter.as_deref(),
+                &|path| input::open(path, opener.as_ref()),
+            )
+        })
         .map_err(to_py_err)?;
 
     let dict = PyDict::new(py);
@@ -437,13 +467,14 @@ fn scan_pardump_index<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, records, sorti_filter=None, trajectory_ids=None))]
+#[pyo3(signature = (path, records, sorti_filter=None, trajectory_ids=None, opener=None))]
 fn read_pardump_records<'py>(
     py: Python<'py>,
     path: String,
     records: Vec<(i64, u64, u32)>,
     sorti_filter: Option<Vec<i32>>,
     trajectory_ids: Option<Vec<i32>>,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let batch = py
         .detach(|| {
@@ -452,6 +483,7 @@ fn read_pardump_records<'py>(
                 &records,
                 sorti_filter.as_deref(),
                 trajectory_ids.as_deref(),
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -538,14 +570,19 @@ fn read_igra2<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_ish<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| ish::read_ish_files(&files, tolerate_input))
+        .detach(|| {
+            ish::read_ish_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -553,14 +590,19 @@ fn read_ish<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_ish_lite<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| ish::read_ish_lite_files(&files, tolerate_input))
+        .detach(|| {
+            ish::read_ish_lite_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -923,7 +965,7 @@ fn read_gml_ozonesonde<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, orthogonal=false, interp_wvs=None, tension=0.0, detect_dust=false, drange_ns=None, bbox=None, siteids=None, tolerate_input=false))]
+#[pyo3(signature = (files, orthogonal=false, interp_wvs=None, tension=0.0, detect_dust=false, drange_ns=None, bbox=None, siteids=None, tolerate_input=false, opener=None))]
 #[allow(clippy::too_many_arguments)]
 fn read_aeronet<'py>(
     py: Python<'py>,
@@ -936,6 +978,7 @@ fn read_aeronet<'py>(
     bbox: Option<(f64, f64, f64, f64)>,
     siteids: Option<Vec<String>>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
         .detach(|| {
@@ -949,6 +992,7 @@ fn read_aeronet<'py>(
                 bbox,
                 siteids.as_deref(),
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;

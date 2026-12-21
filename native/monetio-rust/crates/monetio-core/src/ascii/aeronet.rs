@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
-use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
+use crate::ascii::{collect_with_tolerance, open_text, read_line};
 use crate::dsg::{
     build_ragged_dsg, scatter_orthogonal_timeseries, OrthogonalTimeSeries, RaggedDsg,
 };
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::ymd_hms_ns;
 use crate::numeric::tspack::tspack_interp_2d;
 
@@ -84,6 +85,7 @@ pub fn read_aeronet_files(
     bbox: Option<(f64, f64, f64, f64)>, // (latmin, lonmin, latmax, lonmax)
     siteids_filter: Option<&[String]>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<AeronetParsed> {
     let mut times_ns: Vec<i64> = Vec::new();
     let mut site_ids: Vec<String> = Vec::new();
@@ -94,40 +96,36 @@ pub fn read_aeronet_files(
     let mut first_info = String::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let all_lines: Vec<&str> = text.lines().collect();
+        let mut input = open_text(path, open)?;
+        let mut buffer = Vec::new();
+        let mut info = Vec::new();
 
-        // Auto-detect header row within first 15 lines (handles skiprows=5 direct sun,
-        // skiprows=6 inversion, and raw wget files with extra preamble lines).
-        let mut header_idx: Option<usize> = None;
-        for (i, &line) in all_lines.iter().take(15).enumerate() {
-            let ll = line.to_ascii_lowercase();
-            if ll.contains(',') && ll.contains("date(") && ll.contains("time(") {
-                header_idx = Some(i);
+        // The CSV header may follow either a Direct Sun or an Inversion preamble.
+        let mut headers = None;
+        for _ in 0..15 {
+            let Some(line) = read_line(&mut *input, &mut buffer, path)? else {
+                break;
+            };
+            let line = String::from_utf8_lossy(line);
+            if first_info.is_empty() {
+                info.push(line.trim().to_owned());
+            }
+            let lower = line.to_ascii_lowercase();
+            if lower.contains(',') && lower.contains("date(") && lower.contains("time(") {
+                headers = Some(
+                    line.split(',')
+                        .map(standardize_aeronet_col)
+                        .collect::<Vec<_>>(),
+                );
                 break;
             }
         }
-
-        let Some(h_idx) = header_idx else {
+        let Some(headers) = headers else {
             return Err(CoreError::malformed(
                 path,
                 "no AERONET V3 CSV header row with Date(...) and Time(...) found",
             ));
         };
-
-        if first_info.is_empty() {
-            first_info = all_lines[..=h_idx]
-                .iter()
-                .map(|l| l.trim())
-                .collect::<Vec<_>>()
-                .join("\n");
-        }
-
-        let headers: Vec<String> = all_lines[h_idx]
-            .split(',')
-            .map(standardize_aeronet_col)
-            .collect();
 
         let date_col = headers
             .iter()
@@ -154,6 +152,7 @@ pub fn read_aeronet_files(
             "inversion_data_quality_level",
         ];
 
+        let mut added_cols = Vec::new();
         let mut active_cols: Vec<(usize, String)> = Vec::new();
         for (idx, cname) in headers.iter().enumerate() {
             if idx == date_col
@@ -172,14 +171,24 @@ pub fn read_aeronet_files(
                 continue;
             }
             let cur_len = times_ns.len();
-            var_buffers
-                .entry(cname.clone())
-                .or_insert_with(|| vec![f64::NAN; cur_len]);
+            var_buffers.entry(cname.clone()).or_insert_with(|| {
+                added_cols.push(cname.clone());
+                vec![f64::NAN; cur_len]
+            });
             active_cols.push((idx, cname.clone()));
         }
 
         let before = times_ns.len();
-        for &row in &all_lines[h_idx + 1..] {
+        let mut read_error = None;
+        loop {
+            let row = match read_line(&mut *input, &mut buffer, path) {
+                Ok(Some(line)) => String::from_utf8_lossy(line),
+                Ok(None) => break,
+                Err(err) => {
+                    read_error = Some(err);
+                    break;
+                }
+            };
             let trimmed = row.trim();
             if trimmed.is_empty() || trimmed.starts_with('<') {
                 continue;
@@ -254,11 +263,27 @@ pub fn read_aeronet_files(
             }
         }
 
-        if times_ns.len() == before {
-            return Err(CoreError::malformed(
-                path,
-                "no AERONET records could be parsed (or all rows filtered out)",
-            ));
+        if read_error.is_some() || times_ns.len() == before {
+            times_ns.truncate(before);
+            site_ids.truncate(before);
+            lats.truncate(before);
+            lons.truncate(before);
+            elevs.truncate(before);
+            for name in added_cols {
+                var_buffers.remove(&name);
+            }
+            for values in var_buffers.values_mut() {
+                values.truncate(before);
+            }
+            return Err(read_error.unwrap_or_else(|| {
+                CoreError::malformed(
+                    path,
+                    "no AERONET records could be parsed (or all rows filtered out)",
+                )
+            }));
+        }
+        if first_info.is_empty() {
+            first_info = info.join("\n");
         }
         Ok(())
     })?;
