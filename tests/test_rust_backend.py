@@ -1,5 +1,6 @@
 """Integration tests for the optional companion wheel."""
 
+from inspect import signature
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +37,7 @@ def test_native_inventory_resolves_to_manifest_entries(native):
     for source, (_, name) in readers.SUPPORTED_NATIVE_READERS.items():
         monetio.source_info("pandora" if source == "pandora_txt" else source)
         module = binary_lazy if source in {"hysplit", "pardump"} else readers
-        assert callable(getattr(module, name))
+        assert "_opener" in signature(getattr(module, name)).parameters
 
 
 def test_aeronet_sample_matches_python_observations(native):
@@ -76,8 +77,6 @@ def test_binary_rejects_truncation_after_complete_records(native, source, relati
 def test_native_path_and_options_errors(native, tmp_path):
     with pytest.raises(FileNotFoundError, match="missing.txt"):
         monetio.load("aeronet", files=tmp_path / "missing.txt", backend="rust")
-    with pytest.raises(OptionUnsupportedError, match="local file paths"):
-        monetio.load("aqs", files="https://example.com/data.csv", backend="rust")
     with pytest.raises(OptionUnsupportedError, match="defer"):
         monetio.load("aeronet", files="local.txt", backend="rust", defer=True)
     with pytest.raises(OptionUnsupportedError, match="backend"):

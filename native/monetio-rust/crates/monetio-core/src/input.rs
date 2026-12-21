@@ -39,3 +39,9 @@ pub fn path_name(path: &str) -> &str {
         path
     }
 }
+
+pub fn has_extension(path: &str, extension: &str) -> bool {
+    path_name(path)
+        .rsplit_once('.')
+        .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case(extension))
+}

@@ -9,6 +9,7 @@ on:
       - 'monetio/__init__.py'
       - 'monetio/_manifest.py'
       - 'monetio/_rust.py'
+      - 'monetio/_rust_catalog.py'
       - 'tests/test_rust_backend.py'
       - 'tests/test_rust_remote.py'
       - '.github/workflows/rust-backend.yml'

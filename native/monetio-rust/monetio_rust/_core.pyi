@@ -84,13 +84,16 @@ def read_pardump_records(
     trajectory_ids: list[int] | None = None,
     opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
-def read_igra2_station_list(path: str) -> dict[str, Any]: ...
+def read_igra2_station_list(
+    path: str, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
 def read_igra2(
     files: list[str],
     derived: bool = False,
     drange_ns: tuple[int, int] | None = None,
     siteids: list[str] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_ghcnh_station_list(
     path: str,
@@ -98,6 +101,7 @@ def read_ghcnh_station_list(
     bbox: tuple[float, float, float, float] | None = None,
     countries: list[str] | None = None,
     states: list[str] | None = None,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_ghcnh_psv(
     files: list[str],
@@ -108,6 +112,7 @@ def read_ghcnh_psv(
     bbox: tuple[float, float, float, float] | None = None,
     siteids: list[str] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_ish(
     files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
@@ -120,20 +125,35 @@ def read_pandora_txt(
     allowed_qa_flags: list[int] | None = None,
     drop_qa_rows: bool = False,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_hytraj(
-    files: list[str], renumber: bool = False, tolerate_input: bool = False
+    files: list[str],
+    renumber: bool = False,
+    tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
-def read_surfrad(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_solrad(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_pams_json(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_openaq_json(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
+def read_surfrad(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_solrad(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_pams_json(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_openaq_json(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
 def read_nasa_ames(
     files: list[str],
     comma_delimited: bool = False,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
-def read_skynet(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
+def read_skynet(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
 def read_airnow(
     files: list[str],
     orthogonal: bool = True,
@@ -141,6 +161,7 @@ def read_airnow(
     bad_utcoffset: str = "drop",
     drange_ns: tuple[int, int] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_aqs(
     files: list[str],
@@ -148,12 +169,14 @@ def read_aqs(
     drange_ns: tuple[int, int] | None = None,
     siteids: list[str] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_cems(
     files: list[str],
     orthogonal: bool = True,
     drange_ns: tuple[int, int] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
 def read_openaq_aws_csv(
     files: list[str],
@@ -161,15 +184,29 @@ def read_openaq_aws_csv(
     harmonize_units: bool = True,
     drange_ns: tuple[int, int] | None = None,
     tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
-def read_crn(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_ameriflux(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_ndbc(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
+def read_crn(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_ameriflux(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_ndbc(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
 def read_improve(
-    files: list[str], orthogonal: bool = True, tolerate_input: bool = False
+    files: list[str],
+    orthogonal: bool = True,
+    tolerate_input: bool = False,
+    opener: Callable[[str], IO[bytes]] | None = None,
 ) -> dict[str, Any]: ...
-def read_nadp(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
-def read_gml_ozonesonde(files: list[str], tolerate_input: bool = False) -> dict[str, Any]: ...
+def read_nadp(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
+def read_gml_ozonesonde(
+    files: list[str], tolerate_input: bool = False, opener: Callable[[str], IO[bytes]] | None = None
+) -> dict[str, Any]: ...
 def read_aeronet(
     files: list[str],
     orthogonal: bool = False,

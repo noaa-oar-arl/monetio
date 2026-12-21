@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
 use crate::dsg::{scatter_orthogonal_timeseries, OrthogonalTimeSeries};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::parse_pandora_iso_ns;
 
 #[derive(Debug, Clone)]
@@ -36,6 +37,7 @@ pub fn read_pandora_txt_files(
     allowed_qa_flags: Option<&[i32]>,
     drop_qa_rows: bool,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<PandoraParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -51,7 +53,7 @@ pub fn read_pandora_txt_files(
     long_names.insert("solar_zenith_angle".into(), "Solar zenith angle".into());
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
 
         let mut section = 0usize;

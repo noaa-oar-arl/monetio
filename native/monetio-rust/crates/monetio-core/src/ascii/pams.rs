@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
 use crate::dsg::{scatter_orthogonal_timeseries, OrthogonalTimeSeries};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::{parse_iso8601_utc_ns, parse_ymd_hm_str_ns};
 
 fn de_str_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -82,7 +83,11 @@ fn normalize_pams_unit(raw: &str) -> String {
     }
 }
 
-pub fn read_pams_json_files(files: &[String], tolerate_input: bool) -> CoreResult<PamsParsed> {
+pub fn read_pams_json_files(
+    files: &[String],
+    tolerate_input: bool,
+    open: &OpenInput<'_>,
+) -> CoreResult<PamsParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
     let mut lats = Vec::new();
@@ -92,7 +97,7 @@ pub fn read_pams_json_files(files: &[String], tolerate_input: bool) -> CoreResul
     let mut unit_mapping: HashMap<String, String> = HashMap::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let env: PamsEnvelope = serde_json::from_slice(&bytes)
             .map_err(|e| CoreError::malformed(path, format!("invalid PAMS JSON: {e}")))?;
 
@@ -148,7 +153,6 @@ pub fn read_pams_json_files(files: &[String], tolerate_input: bool) -> CoreResul
 
 #[derive(Debug, Deserialize)]
 struct OpenAqEnvelope {
-    #[serde(default)]
     results: Vec<OpenAqRow>,
 }
 
@@ -201,6 +205,8 @@ struct OpenAqRow {
         deserialize_with = "de_opt_str_or_int"
     )]
     location_id: Option<String>,
+    #[serde(default)]
+    location: Option<String>,
     #[serde(
         default,
         alias = "sensorsId",
@@ -244,7 +250,11 @@ impl OpenAqRow {
 }
 
 /// Stream-deserialize OpenAQ v2 and v3 (`/v3/measurements`) REST JSON payloads into CF-1.12 `timeSeries`.
-pub fn read_openaq_json_files(files: &[String], tolerate_input: bool) -> CoreResult<PamsParsed> {
+pub fn read_openaq_json_files(
+    files: &[String],
+    tolerate_input: bool,
+    open: &OpenInput<'_>,
+) -> CoreResult<PamsParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
     let mut lats = Vec::new();
@@ -255,12 +265,17 @@ pub fn read_openaq_json_files(files: &[String], tolerate_input: bool) -> CoreRes
     let mut has_any_coords = false;
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
-        let env: OpenAqEnvelope = serde_json::from_slice(&bytes)
-            .map_err(|e| CoreError::malformed(path, format!("invalid OpenAQ JSON: {e}")))?;
+        let bytes = read_decompressed_bytes(path, open)?;
+        let rows = match serde_json::from_slice::<OpenAqEnvelope>(&bytes) {
+            Ok(envelope) => envelope.results,
+            Err(_) => serde_json::Deserializer::from_slice(&bytes)
+                .into_iter::<OpenAqRow>()
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| CoreError::malformed(path, format!("invalid OpenAQ JSON: {e}")))?,
+        };
 
         let before = times_ns.len();
-        for row in env.results {
+        for row in rows {
             let Some(utc_s) = row.utc_str() else {
                 continue;
             };
@@ -287,6 +302,7 @@ pub fn read_openaq_json_files(files: &[String], tolerate_input: bool) -> CoreRes
             let sid = row
                 .location_id
                 .or(row.sensors_id)
+                .or(row.location)
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "openaq_site".into());
 

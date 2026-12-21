@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
 use crate::dsg::{build_ragged_dsg, RaggedDsg};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::{path_name, OpenInput};
 use crate::numeric::time::ymd_hms_ns;
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,7 @@ pub fn read_nasa_ames_1001_files(
     files: &[String],
     comma_delimited: bool,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<NasaAmesParsed> {
     let mut inst_ids = Vec::new();
     let mut times_ns = Vec::new();
@@ -40,7 +42,7 @@ pub fn read_nasa_ames_1001_files(
     };
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines();
 
@@ -164,7 +166,7 @@ pub fn read_nasa_ames_1001_files(
         }
 
         let default_inst = header_site.unwrap_or_else(|| {
-            Path::new(path)
+            Path::new(path_name(path))
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("flight_0")

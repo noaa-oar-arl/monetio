@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
-use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
+use crate::ascii::{collect_with_tolerance, open_text, read_decompressed_bytes, read_line};
 use crate::dsg::{
     build_ragged_dsg, scatter_orthogonal_timeseries, OrthogonalTimeSeries, RaggedDsg,
 };
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::{parse_iso8601_utc_ns, parse_ymd_hm_str_ns};
 
 pub const DEFAULT_GHCNH_VARIABLES: &[&str] = &[
@@ -84,8 +85,9 @@ pub fn read_ghcnh_station_list(
     bbox: Option<(f64, f64, f64, f64)>, // (latmin, lonmin, latmax, lonmax)
     countries: Option<&[String]>,
     states: Option<&[String]>,
+    open: &OpenInput<'_>,
 ) -> CoreResult<GhcnhStationTable> {
-    let bytes = read_decompressed_bytes(path)?;
+    let bytes = read_decompressed_bytes(path, open)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut lines = text.lines();
 
@@ -219,6 +221,7 @@ pub fn read_ghcnh_psv_files(
     bbox: Option<(f64, f64, f64, f64)>,
     siteids_filter: Option<&[String]>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<GhcnhParsed> {
     let requested_vars: Vec<String> = match variables {
         Some(v) if !v.is_empty() => v.to_vec(),
@@ -238,13 +241,11 @@ pub fn read_ghcnh_psv_files(
     let has_filter = drange_ns.is_some() || bbox.is_some() || siteids_filter.is_some();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let mut lines = text.lines();
-
-        let header_line = lines
-            .next()
+        let mut input = open_text(path, open)?;
+        let mut buffer = Vec::new();
+        let header = read_line(&mut *input, &mut buffer, path)?
             .ok_or_else(|| CoreError::malformed(path, "empty GHCNh PSV file"))?;
+        let header_line = String::from_utf8_lossy(header);
         if !header_line.contains('|') {
             return Err(CoreError::malformed(
                 path,
@@ -266,15 +267,17 @@ pub fn read_ghcnh_psv_files(
         let elev_col = col_pos("ELEVATION");
 
         // Bind each requested variable to (val_col_idx, optional_qc_col_idx)
+        let mut added_cols = Vec::new();
         let mut bindings: Vec<(String, usize, Option<usize>)> = Vec::new();
         for vname in &requested_vars {
             if let Some(vi) = col_pos(vname) {
                 let qc_name = format!("{vname}_Quality_Code");
                 let qci = col_pos(&qc_name);
                 let cur_len = times_ns.len();
-                var_buffers
-                    .entry(vname.clone())
-                    .or_insert_with(|| vec![f64::NAN; cur_len]);
+                var_buffers.entry(vname.clone()).or_insert_with(|| {
+                    added_cols.push(vname.clone());
+                    vec![f64::NAN; cur_len]
+                });
                 bindings.push((vname.clone(), vi, qci));
             }
         }
@@ -289,7 +292,25 @@ pub fn read_ghcnh_psv_files(
         let mut saw_valid_row = false;
         let before = times_ns.len();
 
-        for raw_row in lines {
+        loop {
+            let raw_row = match read_line(&mut *input, &mut buffer, path) {
+                Ok(Some(line)) => String::from_utf8_lossy(line),
+                Ok(None) => break,
+                Err(err) => {
+                    times_ns.truncate(before);
+                    site_ids.truncate(before);
+                    for column in [&mut lats, &mut lons, &mut elevs] {
+                        column.truncate(before);
+                    }
+                    for name in added_cols {
+                        var_buffers.remove(&name);
+                    }
+                    for column in var_buffers.values_mut() {
+                        column.truncate(before);
+                    }
+                    return Err(err);
+                }
+            };
             let trimmed = raw_row.trim();
             if trimmed.is_empty() {
                 continue;

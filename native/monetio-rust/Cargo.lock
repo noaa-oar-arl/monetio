@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "monetio-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "monetio-py"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "monetio-core",
  "numpy",

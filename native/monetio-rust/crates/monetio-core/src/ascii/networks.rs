@@ -6,6 +6,7 @@ use crate::ascii::igra2::Igra2ProfileDataset;
 use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
 use crate::dsg::{build_ragged_dsg, scatter_orthogonal_timeseries, OrthogonalTimeSeries};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::{path_name, OpenInput};
 use crate::numeric::time::{
     detect_dmy_order, parse_date_time_ordered_ns, parse_ymd_hm_str_ns, ymd_hms_ns,
 };
@@ -137,6 +138,7 @@ fn parse_yyyymmdd_int(s: &str) -> Option<(i32, u32, u32)> {
 pub fn read_crn_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -145,7 +147,7 @@ pub fn read_crn_files(
     let mut cols_map: HashMap<String, Vec<f64>> = HashMap::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let before = times_ns.len();
 
@@ -231,6 +233,7 @@ pub fn read_crn_files(
 pub fn read_ameriflux_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -264,7 +267,7 @@ pub fn read_ameriflux_files(
     };
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let stem = Path::new(path)
+        let stem = Path::new(path_name(path))
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("ameriflux_tower");
@@ -275,7 +278,7 @@ pub fn read_ameriflux_files(
             .unwrap_or(stem)
             .to_string();
 
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut non_comment = text
             .lines()
@@ -370,6 +373,7 @@ pub fn read_ameriflux_files(
 pub fn read_ndbc_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let rename_ndbc = |raw: &str| -> &'static str {
         match raw {
@@ -396,7 +400,7 @@ pub fn read_ndbc_files(
     let mut cols_map: HashMap<String, Vec<f64>> = HashMap::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bname = Path::new(path)
+        let bname = Path::new(path_name(path))
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("BUOY");
@@ -409,7 +413,7 @@ pub fn read_ndbc_files(
             .unwrap_or("BUOY")
             .to_ascii_uppercase();
 
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines().filter(|l| !l.trim().is_empty()).peekable();
 
@@ -558,6 +562,7 @@ pub fn read_improve_files(
     files: &[String],
     orthogonal: bool,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<EpaParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -571,7 +576,7 @@ pub fn read_improve_files(
     let mut is_long_mode = false;
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text
             .lines()
@@ -803,6 +808,7 @@ pub fn read_improve_files(
 pub fn read_nadp_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -812,7 +818,7 @@ pub fn read_nadp_files(
     let mut has_coords = false;
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines().map(|l| l.trim()).filter(|l| !l.is_empty());
 
@@ -948,6 +954,7 @@ pub fn read_nadp_files(
 pub fn read_gml_ozonesonde_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<Igra2ProfileDataset> {
     let mut site_map: HashMap<String, usize> = HashMap::new();
     let mut site_ids = Vec::new();
@@ -962,10 +969,10 @@ pub fn read_gml_ozonesonde_files(
     let mut vars: HashMap<String, Vec<f64>> = HashMap::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
 
-        let mut station = Path::new(path)
+        let mut station = Path::new(path_name(path))
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("gml_site")

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
-use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
+use crate::ascii::{collect_with_tolerance, open_text, read_decompressed_bytes, read_line};
 use crate::dsg::{
     build_ragged_dsg, build_ragged_from_long, scatter_orthogonal_timeseries, OrthogonalTimeSeries,
     RaggedDsg,
 };
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::{
     detect_dmy_order, parse_date_time_ordered_ns, parse_iso8601_utc_ns, parse_ymd_hm_str_ns,
 };
@@ -170,6 +171,7 @@ pub fn read_aqs_files(
     drange_ns: Option<(i64, i64)>,
     siteids_filter: Option<&[String]>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<EpaParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -183,14 +185,11 @@ pub fn read_aqs_files(
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
         let is_voc = path.to_ascii_uppercase().contains("VOC");
-        let bytes = read_decompressed_bytes(path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let mut lines = text.lines();
-
-        let hdr_line = lines
-            .next()
+        let mut input = open_text(path, open)?;
+        let mut buffer = Vec::new();
+        let header = read_line(&mut *input, &mut buffer, path)?
             .ok_or_else(|| CoreError::malformed(path, "empty AQS CSV file"))?;
-        let headers: Vec<String> = split_delimited_quoted(hdr_line, ',')
+        let headers: Vec<String> = split_delimited_quoted(&String::from_utf8_lossy(header), ',')
             .into_iter()
             .map(|h| h.to_ascii_lowercase())
             .collect();
@@ -226,20 +225,47 @@ pub fn read_aqs_files(
                     "AQS inputs mix hourly (GMT) and daily (local) file layouts".into(),
                 ));
             }
-        } else {
-            expected_hourly = Some(is_hourly_layout);
         }
 
+        let min_columns = [
+            Some(st_i),
+            Some(co_i),
+            Some(sn_i),
+            Some(obs_i),
+            dgmt_i,
+            tgmt_i,
+            dloc_i,
+            tloc_i,
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(obs_i)
+            + 1;
+        let mut file_units = HashMap::new();
         let mut saw_valid = false;
         let before = times_ns.len();
 
-        for raw in lines {
+        loop {
+            let raw = match read_line(&mut *input, &mut buffer, path) {
+                Ok(Some(line)) => String::from_utf8_lossy(line),
+                Ok(None) => break,
+                Err(err) => {
+                    times_ns.truncate(before);
+                    site_ids.truncate(before);
+                    var_names.truncate(before);
+                    for column in [&mut lats, &mut lons, &mut values] {
+                        column.truncate(before);
+                    }
+                    return Err(err);
+                }
+            };
             let trimmed = raw.trim();
             if trimmed.is_empty() {
                 continue;
             }
             let cols = split_delimited_quoted(trimmed, ',');
-            if cols.len() <= obs_i {
+            if cols.len() < min_columns {
                 continue;
             }
 
@@ -301,7 +327,7 @@ pub fn read_aqs_files(
                 .unwrap_or("");
             let (norm_unit, scaled_obs) = normalize_epa_unit_and_value(&vname, raw_unit, raw_obs);
             if !norm_unit.is_empty() {
-                unit_mapping.entry(vname.clone()).or_insert(norm_unit);
+                file_units.entry(vname.clone()).or_insert(norm_unit);
             }
 
             times_ns.push(t_ns);
@@ -317,6 +343,10 @@ pub fn read_aqs_files(
                 path,
                 "AQS CSV contained zero valid records",
             ));
+        }
+        expected_hourly = Some(is_hourly_layout);
+        for (name, unit) in file_units {
+            unit_mapping.entry(name).or_insert(unit);
         }
         Ok(())
     })?;
@@ -349,6 +379,7 @@ pub fn read_cems_files(
     orthogonal: bool,
     drange_ns: Option<(i64, i64)>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<EpaParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -399,7 +430,7 @@ pub fn read_cems_files(
     };
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines();
 
@@ -589,6 +620,7 @@ pub fn read_openaq_aws_csv_files(
     harmonize_openaq_units: bool,
     drange_ns: Option<(i64, i64)>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<EpaParsed> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -612,7 +644,7 @@ pub fn read_openaq_aws_csv_files(
     };
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines();
 

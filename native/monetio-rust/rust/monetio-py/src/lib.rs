@@ -503,9 +503,16 @@ fn read_pardump_records<'py>(
 }
 
 #[pyfunction]
-fn read_igra2_station_list<'py>(py: Python<'py>, path: String) -> PyResult<Bound<'py, PyDict>> {
+#[pyo3(signature = (path, opener=None))]
+fn read_igra2_station_list<'py>(
+    py: Python<'py>,
+    path: String,
+    opener: Option<Py<PyAny>>,
+) -> PyResult<Bound<'py, PyDict>> {
     let tbl = py
-        .detach(|| igra2::read_igra2_station_list(&path))
+        .detach(|| {
+            igra2::read_igra2_station_list(&path, &|path| input::open(path, opener.as_ref()))
+        })
         .map_err(to_py_err)?;
     let dict = PyDict::new(py);
     dict.set_item("site_ids", tbl.site_ids)?;
@@ -521,7 +528,7 @@ fn read_igra2_station_list<'py>(py: Python<'py>, path: String) -> PyResult<Bound
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, derived=false, drange_ns=None, siteids=None, tolerate_input=false))]
+#[pyo3(signature = (files, derived=false, drange_ns=None, siteids=None, tolerate_input=false, opener=None))]
 fn read_igra2<'py>(
     py: Python<'py>,
     files: Vec<String>,
@@ -529,6 +536,7 @@ fn read_igra2<'py>(
     drange_ns: Option<(i64, i64)>,
     siteids: Option<Vec<String>>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let ds = py
         .detach(|| {
@@ -538,6 +546,7 @@ fn read_igra2<'py>(
                 drange_ns,
                 siteids.as_deref(),
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -610,13 +619,14 @@ fn read_ish_lite<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, allowed_qa_flags=None, drop_qa_rows=false, tolerate_input=false))]
+#[pyo3(signature = (files, allowed_qa_flags=None, drop_qa_rows=false, tolerate_input=false, opener=None))]
 fn read_pandora_txt<'py>(
     py: Python<'py>,
     files: Vec<String>,
     allowed_qa_flags: Option<Vec<i32>>,
     drop_qa_rows: bool,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
         .detach(|| {
@@ -625,6 +635,7 @@ fn read_pandora_txt<'py>(
                 allowed_qa_flags.as_deref(),
                 drop_qa_rows,
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -636,15 +647,20 @@ fn read_pandora_txt<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, renumber=false, tolerate_input=false))]
+#[pyo3(signature = (files, renumber=false, tolerate_input=false, opener=None))]
 fn read_hytraj<'py>(
     py: Python<'py>,
     files: Vec<String>,
     renumber: bool,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| hytraj::read_hytraj_files(&files, renumber, tolerate_input))
+        .detach(|| {
+            hytraj::read_hytraj_files(&files, renumber, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = ragged_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -652,14 +668,19 @@ fn read_hytraj<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_surfrad<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| surfrad::read_surfrad_files(&files, tolerate_input))
+        .detach(|| {
+            surfrad::read_surfrad_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -667,14 +688,19 @@ fn read_surfrad<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_solrad<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| surfrad::read_solrad_files(&files, tolerate_input))
+        .detach(|| {
+            surfrad::read_solrad_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -682,14 +708,19 @@ fn read_solrad<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_pams_json<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
-        .detach(|| pams::read_pams_json_files(&files, tolerate_input))
+        .detach(|| {
+            pams::read_pams_json_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, parsed.dsg)?;
     dict.set_item("unit_mapping", parsed.unit_mapping)?;
@@ -698,14 +729,19 @@ fn read_pams_json<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_openaq_json<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
-        .detach(|| pams::read_openaq_json_files(&files, tolerate_input))
+        .detach(|| {
+            pams::read_openaq_json_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, parsed.dsg)?;
     dict.set_item("unit_mapping", parsed.unit_mapping)?;
@@ -714,15 +750,20 @@ fn read_openaq_json<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, comma_delimited=false, tolerate_input=false))]
+#[pyo3(signature = (files, comma_delimited=false, tolerate_input=false, opener=None))]
 fn read_nasa_ames<'py>(
     py: Python<'py>,
     files: Vec<String>,
     comma_delimited: bool,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
-        .detach(|| nasa_ames::read_nasa_ames_1001_files(&files, comma_delimited, tolerate_input))
+        .detach(|| {
+            nasa_ames::read_nasa_ames_1001_files(&files, comma_delimited, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = ragged_to_pydict(py, parsed.dsg)?;
     dict.set_item("global_attrs", parsed.global_attrs)?;
@@ -731,14 +772,19 @@ fn read_nasa_ames<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_skynet<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| skynet::read_skynet_files(&files, tolerate_input))
+        .detach(|| {
+            skynet::read_skynet_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -767,7 +813,7 @@ fn epa_parsed_to_pydict<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, orthogonal=true, station_coords=None, bad_utcoffset="drop", drange_ns=None, tolerate_input=false))]
+#[pyo3(signature = (files, orthogonal=true, station_coords=None, bad_utcoffset="drop", drange_ns=None, tolerate_input=false, opener=None))]
 fn read_airnow<'py>(
     py: Python<'py>,
     files: Vec<String>,
@@ -776,6 +822,7 @@ fn read_airnow<'py>(
     bad_utcoffset: &str,
     drange_ns: Option<(i64, i64)>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (dsg, unit_mapping, skipped) = py
         .detach(|| {
@@ -786,6 +833,7 @@ fn read_airnow<'py>(
                 bad_utcoffset,
                 drange_ns,
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -800,7 +848,7 @@ fn read_airnow<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, orthogonal=true, drange_ns=None, siteids=None, tolerate_input=false))]
+#[pyo3(signature = (files, orthogonal=true, drange_ns=None, siteids=None, tolerate_input=false, opener=None))]
 fn read_aqs<'py>(
     py: Python<'py>,
     files: Vec<String>,
@@ -808,6 +856,7 @@ fn read_aqs<'py>(
     drange_ns: Option<(i64, i64)>,
     siteids: Option<Vec<String>>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
         .detach(|| {
@@ -817,6 +866,7 @@ fn read_aqs<'py>(
                 drange_ns,
                 siteids.as_deref(),
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -824,22 +874,27 @@ fn read_aqs<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, orthogonal=true, drange_ns=None, tolerate_input=false))]
+#[pyo3(signature = (files, orthogonal=true, drange_ns=None, tolerate_input=false, opener=None))]
 fn read_cems<'py>(
     py: Python<'py>,
     files: Vec<String>,
     orthogonal: bool,
     drange_ns: Option<(i64, i64)>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
-        .detach(|| epa_openaq::read_cems_files(&files, orthogonal, drange_ns, tolerate_input))
+        .detach(|| {
+            epa_openaq::read_cems_files(&files, orthogonal, drange_ns, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     epa_parsed_to_pydict(py, parsed)
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, orthogonal=false, harmonize_units=true, drange_ns=None, tolerate_input=false))]
+#[pyo3(signature = (files, orthogonal=false, harmonize_units=true, drange_ns=None, tolerate_input=false, opener=None))]
 fn read_openaq_aws_csv<'py>(
     py: Python<'py>,
     files: Vec<String>,
@@ -847,6 +902,7 @@ fn read_openaq_aws_csv<'py>(
     harmonize_units: bool,
     drange_ns: Option<(i64, i64)>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
         .detach(|| {
@@ -856,6 +912,7 @@ fn read_openaq_aws_csv<'py>(
                 harmonize_units,
                 drange_ns,
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -863,14 +920,19 @@ fn read_openaq_aws_csv<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_crn<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| networks::read_crn_files(&files, tolerate_input))
+        .detach(|| {
+            networks::read_crn_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -878,14 +940,19 @@ fn read_crn<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_ameriflux<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| networks::read_ameriflux_files(&files, tolerate_input))
+        .detach(|| {
+            networks::read_ameriflux_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -893,14 +960,19 @@ fn read_ameriflux<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_ndbc<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| networks::read_ndbc_files(&files, tolerate_input))
+        .detach(|| {
+            networks::read_ndbc_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -908,28 +980,38 @@ fn read_ndbc<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, orthogonal=true, tolerate_input=false))]
+#[pyo3(signature = (files, orthogonal=true, tolerate_input=false, opener=None))]
 fn read_improve<'py>(
     py: Python<'py>,
     files: Vec<String>,
     orthogonal: bool,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
-        .detach(|| networks::read_improve_files(&files, orthogonal, tolerate_input))
+        .detach(|| {
+            networks::read_improve_files(&files, orthogonal, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     epa_parsed_to_pydict(py, parsed)
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_nadp<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (res, skipped) = py
-        .detach(|| networks::read_nadp_files(&files, tolerate_input))
+        .detach(|| {
+            networks::read_nadp_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = orthogonal_to_pydict(py, res)?;
     attach_skipped(py, &dict, skipped)?;
@@ -937,14 +1019,19 @@ fn read_nadp<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, tolerate_input=false))]
+#[pyo3(signature = (files, tolerate_input=false, opener=None))]
 fn read_gml_ozonesonde<'py>(
     py: Python<'py>,
     files: Vec<String>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let ds = py
-        .detach(|| networks::read_gml_ozonesonde_files(&files, tolerate_input))
+        .detach(|| {
+            networks::read_gml_ozonesonde_files(&files, tolerate_input, &|path| {
+                input::open(path, opener.as_ref())
+            })
+        })
         .map_err(to_py_err)?;
     let dict = PyDict::new(py);
     dict.set_item("site_ids", ds.site_ids)?;
@@ -1015,7 +1102,7 @@ fn read_aeronet<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, siteids=None, bbox=None, countries=None, states=None))]
+#[pyo3(signature = (path, siteids=None, bbox=None, countries=None, states=None, opener=None))]
 fn read_ghcnh_station_list<'py>(
     py: Python<'py>,
     path: String,
@@ -1023,6 +1110,7 @@ fn read_ghcnh_station_list<'py>(
     bbox: Option<(f64, f64, f64, f64)>,
     countries: Option<Vec<String>>,
     states: Option<Vec<String>>,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let tbl = py
         .detach(|| {
@@ -1032,6 +1120,7 @@ fn read_ghcnh_station_list<'py>(
                 bbox,
                 countries.as_deref(),
                 states.as_deref(),
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;
@@ -1047,7 +1136,7 @@ fn read_ghcnh_station_list<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (files, variables=None, quality_filter=true, orthogonal=true, drange_ns=None, bbox=None, siteids=None, tolerate_input=false))]
+#[pyo3(signature = (files, variables=None, quality_filter=true, orthogonal=true, drange_ns=None, bbox=None, siteids=None, tolerate_input=false, opener=None))]
 #[allow(clippy::too_many_arguments)]
 fn read_ghcnh_psv<'py>(
     py: Python<'py>,
@@ -1059,6 +1148,7 @@ fn read_ghcnh_psv<'py>(
     bbox: Option<(f64, f64, f64, f64)>,
     siteids: Option<Vec<String>>,
     tolerate_input: bool,
+    opener: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py
         .detach(|| {
@@ -1071,6 +1161,7 @@ fn read_ghcnh_psv<'py>(
                 bbox,
                 siteids.as_deref(),
                 tolerate_input,
+                &|path| input::open(path, opener.as_ref()),
             )
         })
         .map_err(to_py_err)?;

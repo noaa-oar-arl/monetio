@@ -11,19 +11,17 @@ pub mod pandora;
 pub mod skynet;
 pub mod surfrad;
 
-use std::fs;
 use std::io::{BufRead, BufReader, Cursor, Read};
 
 use crate::error::{CoreError, CoreResult, SkippedInput};
-use crate::input::{path_name, read_error, OpenInput};
+use crate::input::{has_extension, read_error, OpenInput};
 
 pub fn open_text(path: &str, open: &OpenInput<'_>) -> CoreResult<Box<dyn BufRead>> {
-    let name = path_name(path);
-    if name.ends_with(".zip") {
-        return Ok(Box::new(Cursor::new(read_decompressed_bytes(path)?)));
+    if has_extension(path, "zip") {
+        return Ok(Box::new(Cursor::new(read_decompressed_bytes(path, open)?)));
     }
     let file = BufReader::new(open(path).map_err(|err| CoreError::io(path, err))?);
-    if name.ends_with(".gz") {
+    if has_extension(path, "gz") {
         Ok(Box::new(BufReader::new(
             flate2::bufread::MultiGzDecoder::new(file),
         )))
@@ -39,7 +37,7 @@ pub fn read_line<'a>(
 ) -> CoreResult<Option<&'a [u8]>> {
     buffer.clear();
     let len = input.read_until(b'\n', buffer).map_err(|err| {
-        if path_name(path).ends_with(".gz") && err.kind() == std::io::ErrorKind::InvalidInput {
+        if has_extension(path, "gz") && err.kind() == std::io::ErrorKind::InvalidInput {
             CoreError::malformed(path, format!("gzip decode failed: {err}"))
         } else {
             read_error(path, "could not read text stream", err)
@@ -67,17 +65,9 @@ fn is_auxiliary_zip_entry(name: &str) -> bool {
         || base.ends_with(".html")
 }
 
-pub fn read_decompressed_bytes(path: &str) -> CoreResult<Vec<u8>> {
-    if path.ends_with(".gz") {
-        let file = fs::File::open(path).map_err(|e| CoreError::io(path, e))?;
-        let mut decoder = flate2::bufread::MultiGzDecoder::new(BufReader::new(file));
-        let mut out = Vec::new();
-        decoder
-            .read_to_end(&mut out)
-            .map_err(|e| CoreError::malformed(path, format!("gzip decode failed: {e}")))?;
-        Ok(out)
-    } else if path.ends_with(".zip") {
-        let file = fs::File::open(path).map_err(|e| CoreError::io(path, e))?;
+pub fn read_decompressed_bytes(path: &str, open: &OpenInput<'_>) -> CoreResult<Vec<u8>> {
+    if has_extension(path, "zip") {
+        let file = open(path).map_err(|e| CoreError::io(path, e))?;
         let mut archive = zip::ZipArchive::new(file)
             .map_err(|e| CoreError::malformed(path, format!("zip open failed: {e}")))?;
         if archive.is_empty() {
@@ -162,7 +152,17 @@ pub fn read_decompressed_bytes(path: &str) -> CoreResult<Vec<u8>> {
         }
         Ok(combined)
     } else {
-        fs::read(path).map_err(|e| CoreError::io(path, e))
+        let mut out = Vec::new();
+        open_text(path, open)?
+            .read_to_end(&mut out)
+            .map_err(|err| {
+                if has_extension(path, "gz") && err.kind() == std::io::ErrorKind::InvalidInput {
+                    CoreError::malformed(path, format!("gzip decode failed: {err}"))
+                } else {
+                    read_error(path, "could not read input", err)
+                }
+            })?;
+        Ok(out)
     }
 }
 

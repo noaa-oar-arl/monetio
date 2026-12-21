@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Literal
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
@@ -21,6 +23,10 @@ def _as_list(files: str | list[str]) -> list[str]:
     return [files] if isinstance(files, str) else list(files)
 
 
+def _filename(path: str) -> str:
+    return urlsplit(path).path if "://" in path else path
+
+
 def _parse_tolerate(tolerate: str | bool | None) -> bool:
     if tolerate is None or tolerate is False:
         return False
@@ -33,11 +39,11 @@ def _finalize_return(ds: xr.Dataset, as_xarray: bool) -> xr.Dataset | pd.DataFra
     return ds if as_xarray else dataset_to_dataframe(ds)
 
 
-def read_igra2_station_list(path: str) -> pd.DataFrame:
+def read_igra2_station_list(path: str, *, _opener=None) -> pd.DataFrame:
     """Parse NCEI `igra2-station-list.txt` fixed-width metadata table via Rust core."""
     from . import _core
 
-    tbl = _core.read_igra2_station_list(path)
+    tbl = _core.read_igra2_station_list(path, opener=_opener)
     return pd.DataFrame(
         {
             "siteid": pd.Series(tbl["site_ids"], dtype=object),
@@ -77,6 +83,7 @@ def open_igra2(
     stations_df: pd.DataFrame | None = None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read IGRA2 raw or derived files (`.txt`, `.gz`, `.zip`) into CF-1.12 `timeSeriesProfile`.
 
@@ -104,6 +111,7 @@ def open_igra2(
         drange_ns=drange_ns,
         siteids=site_filter,
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
 
     site_ids = list(raw["site_ids"])
@@ -112,7 +120,7 @@ def open_igra2(
     extra_site_coords: dict[str, tuple[str, np.ndarray, dict[str, str]]] = {}
 
     if station_list_file is not None and stations_df is None:
-        stations_df = read_igra2_station_list(station_list_file)
+        stations_df = read_igra2_station_list(station_list_file, _opener=_opener)
 
     if stations_df is not None and not stations_df.empty:
         meta = stations_df.drop_duplicates(subset=["siteid"]).set_index("siteid")
@@ -195,6 +203,7 @@ def open_igra2(
 def open_ish(
     files: str | list[str],
     *,
+    dates=None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
     _opener=None,
@@ -209,12 +218,13 @@ def open_ish(
         units={"wdir": "deg", "ws": "m/s", "t": "degC", "dpt": "degC", "p": "hPa"},
         history_msg="Read NOAA ISH fixed-width files via Rust core.",
     )
-    return _finalize_return(ds, as_xarray)
+    return _finalize_return(_filter_ish_dates(ds, dates, lite=False), as_xarray)
 
 
 def open_ish_lite(
     files: str | list[str],
     *,
+    dates=None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
     _opener=None,
@@ -229,7 +239,19 @@ def open_ish_lite(
         units={"t2m": "degC", "dew_pt_temp": "degC", "press": "hPa", "wdir": "deg", "ws": "m/s"},
         history_msg="Read NOAA ISH-Lite files via Rust core.",
     )
-    return _finalize_return(ds, as_xarray)
+    return _finalize_return(_filter_ish_dates(ds, dates, lite=True), as_xarray)
+
+
+def _filter_ish_dates(ds, dates, *, lite):
+    if dates is None:
+        return ds
+    index = pd.DatetimeIndex(np.atleast_1d(pd.to_datetime(dates, utc=True))).tz_localize(None)
+    upper = index.max()
+    if lite:
+        if len(index) == 1:
+            upper += pd.Timedelta(days=1)
+        return ds.isel(time=(ds.time >= index.min()) & (ds.time < upper))
+    return ds.sel(time=slice(index.min(), upper))
 
 
 def open_pandora_txt(
@@ -239,6 +261,7 @@ def open_pandora_txt(
     qa_mask_mode: Literal["mask", "drop"] = "mask",
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
@@ -249,6 +272,7 @@ def open_pandora_txt(
         allowed_qa_flags=allowed_qa_flags,
         drop_qa_rows=(qa_mask_mode == "drop"),
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = orthogonal_payload_to_dataset(
         payload,
@@ -266,6 +290,7 @@ def open_hytraj(
     taglist: list[str] | None = None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
@@ -274,6 +299,7 @@ def open_hytraj(
         file_list,
         renumber=(renumber or taglist is not None),
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = ragged_payload_to_dataset(
         payload,
@@ -295,10 +321,15 @@ def open_surfrad(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_surfrad(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_surfrad(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units={
@@ -320,10 +351,15 @@ def open_solrad(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_solrad(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_solrad(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units={"ghi": "W m-2", "dni": "W m-2", "dhi": "W m-2", "solar_zenith": "deg"},
@@ -337,10 +373,15 @@ def open_pams(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_pams_json(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_pams_json(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units=payload.get("unit_mapping"),
@@ -354,10 +395,15 @@ def open_openaq_json(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_openaq_json(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_openaq_json(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units=payload.get("unit_mapping"),
@@ -371,11 +417,15 @@ def open_actris(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
     payload = _core.read_nasa_ames(
-        _as_list(files), comma_delimited=False, tolerate_input=_parse_tolerate(tolerate)
+        _as_list(files),
+        comma_delimited=False,
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = ragged_payload_to_dataset(
         payload,
@@ -391,11 +441,15 @@ def open_icartt(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
     payload = _core.read_nasa_ames(
-        _as_list(files), comma_delimited=True, tolerate_input=_parse_tolerate(tolerate)
+        _as_list(files),
+        comma_delimited=True,
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = ragged_payload_to_dataset(
         payload,
@@ -411,10 +465,15 @@ def open_skynet(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     from . import _core
 
-    payload = _core.read_skynet(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_skynet(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         history_msg="Read SKYNET sun photometer files via Rust core.",
@@ -466,6 +525,7 @@ def open_airnow(
     dates=None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read EPA AirNow pipe-delimited hourly/daily `.dat` files into CF-1.12 `timeSeries`."""
     from . import _core
@@ -487,6 +547,7 @@ def open_airnow(
         bad_utcoffset=bad_utcoffset,
         drange_ns=_dates_to_inclusive_ns(dates),
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = _epa_payload_to_ds(payload, "Read EPA AirNow pipe-delimited files via Rust core.")
     return _finalize_return(ds, as_xarray)
@@ -532,6 +593,7 @@ def open_aqs(
     siteid: str | list[str] | None = None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read EPA AQS hourly or daily CSV / `.zip` files directly into CF-1.12 `timeSeries`."""
     from . import _core
@@ -545,6 +607,7 @@ def open_aqs(
         drange_ns=_dates_to_inclusive_ns(dates),
         siteids=site_list,
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = _epa_payload_to_ds(payload, "Read EPA AQS CSV/ZIP files via Rust core.")
     return _finalize_return(ds, as_xarray)
@@ -557,6 +620,7 @@ def open_cems(
     dates=None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read EPA CEMS hourly emissions CSV / `.zip` files directly into CF-1.12 `timeSeries`."""
     from . import _core
@@ -566,6 +630,7 @@ def open_cems(
         orthogonal=bool(wide_fmt),
         drange_ns=_dates_to_inclusive_ns(dates),
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = _epa_payload_to_ds(payload, "Read EPA CEMS emissions CSV/ZIP files via Rust core.")
     return _finalize_return(ds, as_xarray)
@@ -595,6 +660,7 @@ def open_openaq_aws(
     dates=None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read OpenAQ AWS Open Data `.csv` / `.csv.gz` (or OpenAQ v2/v3 CSV) files into CF-1.12 `timeSeries`."""
     from . import _core
@@ -605,6 +671,7 @@ def open_openaq_aws(
         harmonize_units=bool(harmonize_units),
         drange_ns=_dates_to_inclusive_ns(dates),
         tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = _epa_payload_to_ds(payload, "Read OpenAQ AWS archive CSV/GZ files via Rust core.")
     return _finalize_return(ds, as_xarray)
@@ -618,11 +685,17 @@ def open_openaq(
     dates=None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Unified OpenAQ reader dispatching automatically between REST `.json` and AWS `.csv`/`.csv.gz`."""
     flist = _as_list(files)
-    if flist and all(str(f).lower().endswith((".json", ".json.gz")) for f in flist):
-        return open_openaq_json(flist, tolerate=tolerate, as_xarray=as_xarray)
+    json_extensions = (".json", ".json.gz", ".ndjson", ".ndjson.gz", ".jsonl", ".jsonl.gz")
+    if flist and all(
+        _filename(f).lower().endswith(json_extensions)
+        or ("://" in f and "/measurements" in _filename(f))
+        for f in flist
+    ):
+        return open_openaq_json(flist, tolerate=tolerate, as_xarray=as_xarray, _opener=_opener)
     return open_openaq_aws(
         flist,
         wide_fmt=wide_fmt,
@@ -630,6 +703,7 @@ def open_openaq(
         dates=dates,
         tolerate=tolerate,
         as_xarray=as_xarray,
+        _opener=_opener,
     )
 
 
@@ -638,11 +712,16 @@ def open_crn(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read NOAA USCRN (`hourly02`, `daily01`, `subhourly01`) whitespace files into CF-1.12 `timeSeries`."""
     from . import _core
 
-    payload = _core.read_crn(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_crn(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units={
@@ -662,11 +741,16 @@ def open_ameriflux(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read AmeriFlux / FLUXNET BASE CSV files into CF-1.12 `timeSeries`."""
     from . import _core
 
-    payload = _core.read_ameriflux(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_ameriflux(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         history_msg="Read AmeriFlux BASE CSV files via Rust core.",
@@ -680,11 +764,16 @@ def open_ndbc(
     stations_df: pd.DataFrame | None = None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read NOAA NDBC stdmet buoy `.txt` / `.txt.gz` files into CF-1.12 `timeSeries`."""
     from . import _core
 
-    payload = _core.read_ndbc(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_ndbc(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         units={
@@ -721,12 +810,16 @@ def open_improve(
     wide_fmt: bool = True,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read IMPROVE Aerosol CIRA/FED ASCII/CSV files (long or wide) into CF-1.12 `timeSeries`."""
     from . import _core
 
     payload = _core.read_improve(
-        _as_list(files), orthogonal=bool(wide_fmt), tolerate_input=_parse_tolerate(tolerate)
+        _as_list(files),
+        orthogonal=bool(wide_fmt),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
     )
     ds = _epa_payload_to_ds(payload, "Read IMPROVE Aerosol ASCII/CSV files via Rust core.")
     return _finalize_return(ds, as_xarray)
@@ -737,11 +830,16 @@ def open_nadp(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read NADP (NTN/MDN/AMoN) CSV deposition files into CF-1.12 `timeSeries`."""
     from . import _core
 
-    payload = _core.read_nadp(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    payload = _core.read_nadp(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     ds = orthogonal_payload_to_dataset(
         payload,
         history_msg="Read NADP deposition CSV files via Rust core.",
@@ -754,11 +852,16 @@ def open_gml_ozonesonde(
     *,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Read NOAA GML / SHADOZ `l100` & `.dat` ozonesonde profiles into CF-1.12 `timeSeriesProfile`."""
     from . import _core
 
-    raw = _core.read_gml_ozonesonde(_as_list(files), tolerate_input=_parse_tolerate(tolerate))
+    raw = _core.read_gml_ozonesonde(
+        _as_list(files),
+        tolerate_input=_parse_tolerate(tolerate),
+        opener=_opener,
+    )
     units = {
         "press": "hPa",
         "altitude": "km",
@@ -1113,11 +1216,16 @@ GHCNH_VARIABLE_UNITS = {
 }
 
 
-def _read_station_id_file(path: str) -> list[str]:
+def _read_station_id_file(path: str, opener=None) -> list[str]:
     import pathlib
 
+    if opener and "://" in path:
+        with opener(path) as stream:
+            text = stream.read().decode("utf-8")
+    else:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
     ids = []
-    for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         tok = line.split("#", 1)[0].strip()
         if tok:
             ids.append(tok)
@@ -1134,6 +1242,7 @@ def read_ghcnh_station_list(
     box: list[float] | tuple[float, float, float, float] | None = None,
     country: str | list[str] | None = None,
     state: str | list[str] | None = None,
+    _opener=None,
 ) -> pd.DataFrame:
     """Read and optionally subset NOAA `ghcnh-station-list.csv` in Rust."""
     from . import _core
@@ -1142,7 +1251,7 @@ def read_ghcnh_station_list(
     if siteid is not None:
         merged_ids.extend([siteid] if isinstance(siteid, str) else list(siteid))
     if stations_file is not None:
-        merged_ids.extend(_read_station_id_file(stations_file))
+        merged_ids.extend(_read_station_id_file(stations_file, _opener))
     site_arg = list(dict.fromkeys(merged_ids)) if merged_ids else None
 
     bbox_arg = tuple(float(x) for x in box) if box is not None else None
@@ -1157,6 +1266,7 @@ def read_ghcnh_station_list(
         bbox=bbox_arg,
         countries=country_arg,
         states=state_arg,
+        opener=_opener,
     )
     return pd.DataFrame(
         {
@@ -1230,6 +1340,7 @@ def open_ghcnh(
     box: list[float] | tuple[float, float, float, float] | None = None,
     tolerate: str | bool | None = None,
     as_xarray: bool = True,
+    _opener=None,
 ) -> xr.Dataset | pd.DataFrame:
     """Open NOAA GHCNh `.psv`/`.psv.gz`/`.psv.zip` or `.parquet` files into CF-1.12 `timeSeries`.
 
@@ -1256,13 +1367,15 @@ def open_ghcnh(
     if siteid is not None:
         merged_ids.extend([siteid] if isinstance(siteid, str) else list(siteid))
     if stations_file is not None:
-        merged_ids.extend(_read_station_id_file(stations_file))
+        merged_ids.extend(_read_station_id_file(stations_file, _opener))
     site_filter = list(dict.fromkeys(merged_ids)) if merged_ids else None
     tol = _parse_tolerate(tolerate)
 
-    is_parquet = all(str(f).lower().endswith(".parquet") for f in file_list)
+    parquet = [_filename(path).lower().endswith(".parquet") for path in file_list]
+    if any(parquet) and not all(parquet):
+        raise ValueError("Load GHCNh Parquet and PSV files in separate calls")
 
-    if not is_parquet:
+    if not all(parquet):
         payload = _core.read_ghcnh_psv(
             file_list,
             variables=var_list,
@@ -1272,6 +1385,7 @@ def open_ghcnh(
             bbox=bbox,
             siteids=site_filter,
             tolerate_input=tol,
+            opener=_opener,
         )
         if payload["representation"] == "orthogonal":
             ds = orthogonal_payload_to_dataset(
@@ -1300,16 +1414,15 @@ def open_ghcnh(
 
     for path in file_list:
         try:
-            try:
-                import pyarrow.parquet as pq
+            import pyarrow.parquet as pq
 
-                schema_names = set(pq.read_schema(path).names)
-                avail = [c for c in wanted if c in schema_names]
-                df_part = pd.read_parquet(path, columns=avail)
-            except ImportError:
-                df_part = pd.read_parquet(path)
-                avail = [c for c in wanted if c in df_part.columns]
-                df_part = df_part[avail]
+            opened = _opener(path) if _opener and "://" in path else nullcontext(path)
+            with opened as source:
+                parquet_file = pq.ParquetFile(source)
+                schema_names = set(parquet_file.schema_arrow.names)
+                df_part = parquet_file.read(
+                    columns=[c for c in wanted if c in schema_names]
+                ).to_pandas()
 
             if df_part.empty:
                 raise _core.MalformedInputError(f"{path}: empty GHCNh Parquet file")

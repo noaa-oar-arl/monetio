@@ -4,6 +4,7 @@ use crate::ascii::{
     collect_with_tolerance, read_decompressed_bytes, slice_bytes_trimmed, split_byte_lines,
 };
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::ymd_hms_ns;
 
 #[derive(Debug, Clone)]
@@ -60,8 +61,8 @@ fn clean_igra(val: Option<i32>, scale: f64, derived: bool) -> f64 {
 /// Column spans match `monetio/readers/igra2.py` (`read_station_list`):
 /// (0,11) siteid, (12,20) lat, (21,30) lon, (31,37) elev, (38,40) state,
 /// (41,71) name, (72,76) fstyear, (77,81) lstyear, (82,88) nobs.
-pub fn read_igra2_station_list(path: &str) -> CoreResult<Igra2StationTable> {
-    let bytes = read_decompressed_bytes(path)?;
+pub fn read_igra2_station_list(path: &str, open: &OpenInput<'_>) -> CoreResult<Igra2StationTable> {
+    let bytes = read_decompressed_bytes(path, open)?;
     let mut site_ids = Vec::new();
     let mut latitude = Vec::new();
     let mut longitude = Vec::new();
@@ -135,9 +136,10 @@ pub fn read_igra2_files(
     drange_ns: Option<(i64, i64)>,
     siteids_filter: Option<&[String]>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<Igra2ProfileDataset> {
     let (buffers, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let has_header = split_byte_lines(&bytes).any(|l| l.first() == Some(&b'#'));
         if !has_header {
             return Err(CoreError::malformed(

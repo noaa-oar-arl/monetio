@@ -3,12 +3,14 @@ use std::collections::HashMap;
 use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
 use crate::dsg::{build_ragged_dsg, RaggedDsg};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::ymd_hms_ns;
 
 pub fn read_hytraj_files(
     files: &[String],
     renumber: bool,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(RaggedDsg, Vec<SkippedInput>)> {
     let mut traj_ids = Vec::new();
     let mut times_ns = Vec::new();
@@ -23,7 +25,7 @@ pub fn read_hytraj_files(
         let file_idx = file_counter;
         file_counter += 1;
 
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines();
 

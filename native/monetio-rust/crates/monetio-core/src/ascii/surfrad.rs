@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
 use crate::dsg::{scatter_orthogonal_timeseries, OrthogonalTimeSeries};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::{path_name, OpenInput};
 use crate::numeric::time::{y_jday_hm_ns, ymd_hms_ns};
 
 fn clean_rad(s: &str) -> f64 {
@@ -23,6 +24,7 @@ fn clean_rad(s: &str) -> f64 {
 pub fn read_surfrad_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -41,7 +43,7 @@ pub fn read_surfrad_files(
     let mut surface_pressure = Vec::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines();
         let station_line = lines
@@ -137,6 +139,7 @@ pub fn read_surfrad_files(
 pub fn read_solrad_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     const STD_COLS: &[&str] = &[
         "year",
@@ -204,12 +207,12 @@ pub fn read_solrad_files(
     let mut cols_map: HashMap<String, Vec<f64>> = HashMap::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let is_madison = Path::new(path)
+        let is_madison = Path::new(path_name(path))
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|f| f.to_ascii_lowercase().contains("msn"));
 
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines();
         let station_line = lines

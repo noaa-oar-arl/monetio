@@ -102,8 +102,8 @@ def load(source=None, /, files=None, **kwargs):
         ``backend="rust"``
             Use the optional MONETIO Rust backend for supported inputs.
             This backend has its own reader options and CF-1.12 output schema.
-            AERONET, ISH and ISH-Lite stream remote text and gzip inputs.
-            HYSPLIT cdump and PARDUMP use remote byte ranges.
+            Accepts remote URLs for supported formats. Remote file discovery
+            is also available for sources such as IGRA2, GHCNh, AirNow and AQS.
     """
     if source is None:
         # Legacy keyword form: load(source="era5", ...). With a positional

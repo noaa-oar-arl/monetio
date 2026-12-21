@@ -2,14 +2,29 @@
 
 import inspect
 import os
+import shutil
 from functools import partial
+from tempfile import SpooledTemporaryFile
 from urllib.parse import urlsplit
 
+from ._rust_catalog import resolve_files
 from .readers.errors import DependencyMissingError, MalformedInputError, OptionUnsupportedError
 
-_STREAMING = frozenset({"aeronet", "ish", "ish_lite"})
 _BYTE_RANGES = frozenset({"hysplit", "pardump"})
 _RANGE_BLOCK_SIZE = 64 * 1024
+_ARCHIVE_BLOCK_SIZE = 1024 * 1024
+
+
+def _spool_remote(fs, path):
+    archive = SpooledTemporaryFile(max_size=8 * _ARCHIVE_BLOCK_SIZE, mode="w+b")
+    try:
+        with fs.open(path, "rb", block_size=0) as stream:
+            shutil.copyfileobj(stream, archive, length=_ARCHIVE_BLOCK_SIZE)
+        archive.seek(0)
+        return archive
+    except BaseException:
+        archive.close()
+        raise
 
 
 def _open_remote(path, *, storage_options, byte_ranges):
@@ -17,22 +32,25 @@ def _open_remote(path, *, storage_options, byte_ranges):
 
     try:
         fs = FileUtility.get_fs(path, storage_options)
-        is_http = urlsplit(path).scheme in {"http", "https"}
-        if not byte_ranges:
+        url = urlsplit(path)
+        is_http = url.scheme in {"http", "https"}
+        seekable_format = url.path.lower().endswith((".zip", ".parquet"))
+        if not byte_ranges and not seekable_format:
             if is_http:
                 return fs.open(path, "rb", block_size=0)
-            return fs.open(path, "rb", block_size=1024 * 1024, cache_type="readahead")
+            return fs.open(path, "rb", block_size=_ARCHIVE_BLOCK_SIZE, cache_type="readahead")
         open_options = {}
         if is_http:
             info = fs.info(path)
             if not info.get("partial", True) or not info.get("size"):
-                raise OSError(
-                    f"{path}: binary Rust readers require HTTP byte ranges and an object size"
-                )
+                if byte_ranges:
+                    raise OSError(
+                        f"{path}: binary Rust readers require HTTP byte ranges and an object size"
+                    )
+                return _spool_remote(fs, path)
             open_options["size"] = info["size"]
-        stream = fs.open(
-            path, "rb", block_size=_RANGE_BLOCK_SIZE, cache_type="blockcache", **open_options
-        )
+        block_size = _RANGE_BLOCK_SIZE if byte_ranges else _ARCHIVE_BLOCK_SIZE
+        stream = fs.open(path, "rb", block_size=block_size, cache_type="blockcache", **open_options)
         if not stream.seekable():
             stream.close()
             raise OSError(f"{path}: binary Rust readers require a seekable object with byte ranges")
@@ -62,30 +80,48 @@ def open_dataset(source):
     parameters = inspect.signature(reader).parameters
 
     def read(*, files, **options):
+        storage_options = dict(options.pop("storage_options", None) or {})
+        opener = partial(
+            _open_remote, storage_options=storage_options, byte_ranges=source in _BYTE_RANGES
+        )
+        if files is None:
+            files = resolve_files(source, options, storage_options, opener)
+            if files is not None and not isinstance(files, (str, os.PathLike)):
+                files = list(files)
         inputs = [files] if isinstance(files, (str, os.PathLike)) else files
         if not isinstance(inputs, (list, tuple)) or not inputs:
             raise ValueError(f"{source}: backend='rust' requires one or more file paths")
         paths = [os.fsdecode(os.fspath(path)) for path in inputs]
         if "" in paths:
             raise ValueError(f"{source}: file paths must not be empty")
-        remote = [path for path in paths if "://" in path]
-        if remote and source not in _STREAMING | _BYTE_RANGES:
-            raise OptionUnsupportedError(
-                "files", source, cause="this Rust reader requires local file paths"
-            )
-        if remote and "_opener" not in parameters:
-            raise DependencyMissingError(
-                "monetio-rust>=0.6", "Upgrade with pip install ./native/monetio-rust"
-            )
+        paths = _expand_patterns(paths, storage_options)
+        if source == "igra2":
+            add_metadata = options.pop("add_metadata", False)
+            if (
+                add_metadata
+                and options.get("stations_df") is None
+                and options.get("station_list_file") is None
+            ):
+                from .readers.igra2 import IGRA2Reader
+
+                options["station_list_file"] = IGRA2Reader().station_list_url
         if (
-            remote
-            and source in _STREAMING
-            and any(urlsplit(path).path.lower().endswith(".zip") for path in remote)
+            source == "airnow"
+            and options.pop("add_metadata", False)
+            and options.get("stations_df") is None
         ):
-            raise OptionUnsupportedError(
-                "files", source, cause="remote ZIP archives require local extraction"
+            from .readers.epa_utils import read_monitor_file
+
+            options["stations_df"] = read_monitor_file(airnow=True)
+        remote = any("://" in path for path in paths) or any(
+            "://" in os.fsdecode(os.fspath(options[name]))
+            for name in ("station_list_file", "stations_file")
+            if options.get(name) is not None
+        )
+        if remote and not hasattr(readers, "_filename"):
+            raise DependencyMissingError(
+                "monetio-rust>=0.7", "Upgrade with pip install ./native/monetio-rust"
             )
-        storage_options = options.pop("storage_options", None) if remote else None
         if options.get("defer") is False and "defer" not in parameters:
             options.pop("defer")
         unsupported = next(
@@ -97,11 +133,7 @@ def open_dataset(source):
                 unsupported, source, cause="unsupported by the Rust backend"
             )
         if remote:
-            options["_opener"] = partial(
-                _open_remote,
-                storage_options=dict(storage_options or {}),
-                byte_ranges=source in _BYTE_RANGES,
-            )
+            options["_opener"] = opener
         absolute_paths = [path if "://" in path else os.path.abspath(path) for path in paths]
         try:
             return reader(absolute_paths, **options)
@@ -113,3 +145,19 @@ def open_dataset(source):
             raise MalformedInputError(location, str(exc)) from exc
 
     return read
+
+
+def _expand_patterns(paths, storage_options):
+    from .readers.drivers import FileUtility
+
+    expanded = []
+    for path in paths:
+        if (
+            urlsplit(path).scheme not in {"http", "https"}
+            and any(char in path for char in "*?")
+            and not os.path.exists(path)
+        ):
+            expanded.extend(FileUtility.expand_paths(path, storage_options=storage_options))
+        else:
+            expanded.append(path)
+    return expanded

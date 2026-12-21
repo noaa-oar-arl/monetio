@@ -16,35 +16,49 @@ cdump = monetio.load(
 )
 ```
 
-Supply paths to local files or URLs for the remote readers below. Source-specific keywords follow the entry points below, and
+Supply paths to local files or URLs for the formats below. Source-specific keywords follow the entry points below, and
 binary time range selection uses `drange_ns=(start_ns, end_ns)`. Dask-backed reads cover
 packed HYSPLIT concentration files and PARDUMP. PARDUMP builds its index by reading
 particle records once up front. Computing a selected Dask chunk reads its records again.
 For PARDUMP, group files from one run per load so particle IDs refer to the same
 trajectories across files.
 Point and profile readers emit CF-1.12 layouts. HYSPLIT uses the heights from its binary
-header for the `z` coordinate. Existing Python readers cover globbing and their
-source-specific metadata and preprocessing.
+header for the `z` coordinate. The native readers have their own CF schema and
+source-specific preprocessing.
 
 ## Remote input
 
 ```python
 observations = monetio.load("aeronet", files=aeronet_url, backend="rust")
+soundings = monetio.load("igra2", site="USM00072469", dates="2024-01-01", backend="rust")
+weather = monetio.load("ghcnh", siteid="USW00014739", dates="2024-01-01", backend="rust")
+airnow = monetio.load("airnow", dates="2024-01-01T12:00", backend="rust")
+aqs = monetio.load("aqs", dates=["2024-01-01", "2024-01-31"], param="OZONE", backend="rust")
 concentrations = monetio.load(
     "hysplit", files=cdump_url, backend="rust", defer=True, chunks={"time": 4}
 )
 ```
 
-- AERONET, ISH and ISH-Lite read remote plain text and gzip incrementally. Rust
-  retains parsed observations for the final CF dataset. Keep the station filename in
-  ISH-Lite URLs so the reader can derive the station ID. ZIP archives are local inputs.
+- The Rust readers accept explicit HTTP, HTTPS, S3 and other fsspec URLs for
+  their supported formats. MONETIO resolves filesystem glob patterns where
+  the filesystem supports listing. AERONET, ISH, ISH-Lite, AirNow, AQS and GHCNh
+  PSV read plain or gzip text incrementally and retain parsed observations
+  for the final CF dataset.
+- IGRA2 and AQS can read remote ZIP archives. ZIP and Parquet use seekable
+  storage. When HTTP lacks byte ranges or an object size, these readers spool
+  the file to a temporary file. Native ZIP decoding currently buffers the
+  decompressed contents. GHCNh Parquet projects columns with PyArrow.
 - Packed HYSPLIT cdump and PARDUMP use seekable remote files. An HTTP server must
   support byte-range requests and expose the object size. PARDUMP reads particle
   records while indexing, then fetches the records needed by selected Dask chunks.
   Use immutable files for the lifetime of a deferred dataset.
-- MONETIO passes `storage_options` to fsspec. Install the protocol driver for
-  S3 or GCS and configure credentials on each Dask worker that reads private data.
-  The other Rust readers accept local files.
+- MONETIO reuses source URL builders for IGRA2, GHCNh, AirNow, AQS, AERONET,
+  ISH and ISH-Lite, CEMS, CRN, SURFRAD, SOLRAD, NDBC, SKYNET, NADP, NOAA GML
+  ozonesondes, and OpenAQ archives.
+- MONETIO passes `storage_options` to fsspec for data files. Install the
+  protocol driver for S3 or GCS and configure credentials on each Dask worker
+  that reads private data. Python-specific products such as Pandora GEOMS HDF5
+  and ACTRIS OPeNDAP NetCDF use the Python readers.
 
 ## Supported formats
 

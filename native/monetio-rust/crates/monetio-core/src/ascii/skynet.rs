@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
-use crate::ascii::{collect_with_tolerance, read_decompressed_bytes};
+use crate::ascii::{collect_with_tolerance, open_text, read_decompressed_bytes, read_line};
 use crate::dsg::{scatter_orthogonal_timeseries, OrthogonalTimeSeries};
 use crate::error::{CoreError, CoreResult, SkippedInput};
+use crate::input::OpenInput;
 use crate::numeric::time::{
     detect_dmy_order, parse_date_time_ordered_ns, parse_ymd_hm_str_ns, ymd_hms_ns,
 };
@@ -43,6 +44,7 @@ fn harmonize_skynet_col(col: &str) -> String {
 pub fn read_skynet_files(
     files: &[String],
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(OrthogonalTimeSeries, Vec<SkippedInput>)> {
     let mut times_ns = Vec::new();
     let mut site_ids = Vec::new();
@@ -52,7 +54,7 @@ pub fn read_skynet_files(
     let mut cols_map: HashMap<String, Vec<f64>> = HashMap::new();
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
+        let bytes = read_decompressed_bytes(path, open)?;
         let text = String::from_utf8_lossy(&bytes);
 
         let mut meta: HashMap<String, String> = HashMap::new();
@@ -242,6 +244,7 @@ pub fn read_airnow_files(
     bad_utcoffset: &str,
     drange_ns: Option<(i64, i64)>,
     tolerate_input: bool,
+    open: &OpenInput<'_>,
 ) -> CoreResult<(
     crate::ascii::epa_openaq::EpaDsg,
     HashMap<String, String>,
@@ -257,12 +260,26 @@ pub fn read_airnow_files(
     let has_station_table = station_coords.is_some_and(|m| !m.is_empty());
 
     let (_, skipped) = collect_with_tolerance(files, tolerate_input, |path| {
-        let bytes = read_decompressed_bytes(path)?;
-        let text = String::from_utf8_lossy(&bytes);
+        let mut input = open_text(path, open)?;
+        let mut buffer = Vec::new();
+        let mut file_units = HashMap::new();
         let before = times_ns.len();
         let mut saw_any = false;
 
-        for line in text.lines() {
+        loop {
+            let line = match read_line(&mut *input, &mut buffer, path) {
+                Ok(Some(line)) => String::from_utf8_lossy(line),
+                Ok(None) => break,
+                Err(err) => {
+                    times_ns.truncate(before);
+                    site_ids.truncate(before);
+                    var_names.truncate(before);
+                    for column in [&mut lats, &mut lons, &mut values] {
+                        column.truncate(before);
+                    }
+                    return Err(err);
+                }
+            };
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
@@ -326,7 +343,7 @@ pub fn read_airnow_files(
             let vname = var_raw.trim().to_string();
             let u = unit_raw.trim();
             if !u.is_empty() {
-                unit_mapping
+                file_units
                     .entry(vname.clone())
                     .or_insert_with(|| u.to_string());
             }
@@ -344,6 +361,9 @@ pub fn read_airnow_files(
                 path,
                 "AirNow input contained zero valid pipe-delimited records",
             ));
+        }
+        for (name, unit) in file_units {
+            unit_mapping.entry(name).or_insert(unit);
         }
         Ok(())
     })?;
