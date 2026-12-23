@@ -1,0 +1,38 @@
+[build-system]
+requires = ["maturin>=1.16,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "monetio-rust"
+version = "0.7.0"
+description = "First-class Rust core and pure CF-1.12 DSG backend for MONETIO"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "fsspec[http]",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyarrow",
+    "xarray>=2024.1",
+]
+
+[project.optional-dependencies]
+dask = ["dask[array,dataframe]>=2024.1"]
+test = ["pytest>=8.0", "dask[array,dataframe]>=2024.1"]
+
+[tool.maturin]
+python-source = "."
+python-packages = ["monetio_rust"]
+manifest-path = "rust/monetio-py/Cargo.toml"
+module-name = "monetio_rust._core"
+include = [
+    { path = "Cargo.toml", format = "sdist" },
+    { path = "crates/**", format = "sdist" },
+    { path = "rust/**", format = "sdist" },
+    { path = "monetio_rust/_core.pyi", format = ["sdist", "wheel"] },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

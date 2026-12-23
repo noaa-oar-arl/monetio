@@ -11712,7 +11712,7 @@
       "code_hashes": [
         {
           "path": "pyproject.toml",
-          "sha256": "5e5d765ec16a51c51ae9d6f77646c8057ab52be6c18d7b141c79fc104ce84c01"
+          "sha256": "19e4958d8ffb0b43dd06e054ddd4adb78b2185b4d975f5147ff82c572061baaf"
         },
         {
           "path": "environment-dev.yml",

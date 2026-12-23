@@ -1,0 +1,42 @@
+name: Optional Rust backend
+
+on:
+  push:
+    branches: [v1]
+  pull_request:
+    paths:
+      - 'native/monetio-rust/**'
+      - 'monetio/__init__.py'
+      - 'monetio/_manifest.py'
+      - 'monetio/_rust.py'
+      - 'monetio/_rust_catalog.py'
+      - 'tests/test_rust_backend.py'
+      - 'tests/test_rust_remote.py'
+      - '.github/workflows/rust-backend.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release-wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.89.0'
+      - name: Build and test
+        shell: bash
+        run: |
+          python -m pip install . pytest 'maturin>=1.16,<2' 'dask[array,dataframe]'
+          cargo test --locked --manifest-path native/monetio-rust/Cargo.toml -p monetio-core
+          (cd native/monetio-rust && maturin build --release --locked --out ../../native-dist)
+          python -m pip install native-dist/*.whl
+          python -m pytest --import-mode=importlib -q native/monetio-rust/tests tests/test_rust_backend.py tests/test_rust_remote.py tests/test_lazy_import.py
