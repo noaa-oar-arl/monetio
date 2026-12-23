@@ -1,5 +1,4 @@
 import pandas as pd
-from numpy import nan
 
 
 class IMPROVE:
@@ -73,7 +72,6 @@ class IMPROVE:
                 fname,
                 delimiter=delimiter,
                 parse_dates=[2],
-                infer_datetime_format=True,
                 dtype={"EPACode": str},
                 skiprows=skiprows,
             )
@@ -82,7 +80,6 @@ class IMPROVE:
                 fname,
                 delimiter=delimiter,
                 parse_dates=[2],
-                infer_datetime_format=True,
                 dtype={"EPACode": str},
             )
         df.rename(columns={"EPACode": "epaid"}, inplace=True)
@@ -105,9 +102,9 @@ class IMPROVE:
             df.rename(columns={"siteid_x": "siteid", "state_name_x": "state_name"}, inplace=True)
 
         try:
-            df.obs.loc[df.obs < df.mdl] = nan
+            df["obs"] = df.obs.mask(df.obs < df.mdl)
         except Exception:
-            df.obs.loc[df.obs < -900] = nan
+            df["obs"] = df.obs.mask(df.obs < -900)
         self.df = df
         return df.copy()
 
